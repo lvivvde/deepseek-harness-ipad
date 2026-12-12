@@ -11,12 +11,14 @@ final class EmbeddedMachineTests: XCTestCase {
     override func setUpWithError() throws {
         root = NSTemporaryDirectory() + "embedded-machine-" + UUID().uuidString
         try FileManager.default.createDirectory(atPath: root + "/share,odd", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: root + "/inputs", withIntermediateDirectories: true)
+        try Data("070701xy".utf8).write(to: URL(fileURLWithPath: root + "/inputs/initramfs.cpio"))
     }
 
     override func tearDownWithError() throws { try? FileManager.default.removeItem(atPath: root) }
 
     private func configuration() -> EmbeddedMachine.Configuration {
-        .init(inputs: root + "/inputs", firmware: root + "/qemu", token: "t", logs: root + "/logs")
+        .init(inputs: root + "/inputs", firmware: root + "/qemu", token: "temporary-only-use-in-this-test", logs: root + "/logs")
     }
 
     /// The descriptor a `-chardev socket,id=<id>,fd=<n>` argument names.
@@ -58,6 +60,7 @@ final class EmbeddedMachineTests: XCTestCase {
 
         let argv = recorded.value
         XCTAssertEqual(Array(argv.prefix(3)), ["qemu-aarch64-softmmu", "-L", root + "/qemu"])
+        try checkOneShotInitrd(argv, machine: machine, root: root)
         XCTAssertTrue(argv.contains("local,id=workspace,path=" + root + "/share,,odd,security_model=none,writeout=immediate"))
         XCTAssertTrue(argv.contains { $0.hasPrefix("user,id=net,ipv6=off,hostfwd=tcp:127.0.0.1:") && $0.contains("-:4500,hostfwd=tcp:127.0.0.1:\(machine.previewPort!)-:4501") })
         XCTAssertEqual(argv.firstIndex(of: "chardev=qmp,mode=control").map { argv[$0 - 1] }, "-mon")
@@ -112,4 +115,29 @@ final class Locked<Value>: @unchecked Sendable {
     var value: Value { lock.lock(); defer { lock.unlock() }; return stored }
     func set(_ value: Value) { lock.lock(); stored = value; lock.unlock() }
     func update(_ change: (inout Value) -> Void) { lock.lock(); change(&stored); lock.unlock() }
+}
+
+func checkOneShotInitrd(_ argv: [String], machine: GuestMachine, root: String) throws {
+    let initrd = argv[try XCTUnwrap(argv.firstIndex(of: "-initrd")) + 1]
+    XCTAssertNotEqual(initrd, root + "/inputs/initramfs.gz")
+    let boot = try Data(contentsOf: URL(fileURLWithPath: initrd))
+    if FileManager.default.fileExists(atPath: root + "/inputs/initramfs.cpio") {
+        XCTAssertNotEqual(initrd, root + "/inputs/initramfs.cpio")
+        XCTAssertEqual(String(decoding: boot.prefix(14), as: UTF8.self), "070701xy070701")
+    } else {
+        XCTAssertEqual(Array(boot.prefix(4)), [0x1f, 0x8b, 0x08, 0])
+        XCTAssertEqual(String(decoding: boot[4..<10], as: UTF8.self), "070701")
+    }
+    XCTAssertTrue(boot.range(of: Data("probe-token\0".utf8)) != nil)
+    XCTAssertTrue(boot.range(of: Data("temporary-only-use-in-this-test".utf8)) != nil)
+    XCTAssertFalse(argv.joined().contains("temporary-only-use-in-this-test"))
+    XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: initrd)[.posixPermissions] as? Int, 0o600)
+    machine.discardBootArchive()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: initrd))
+    let raw = URL(fileURLWithPath: root + "/inputs/initramfs.cpio")
+    if FileManager.default.fileExists(atPath: raw.path) {
+        XCTAssertEqual(try Data(contentsOf: raw), Data("070701xy".utf8))
+    } else {
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: root + "/inputs/initramfs.gz")), Data([0x1f, 0x8b, 0x08]))
+    }
 }

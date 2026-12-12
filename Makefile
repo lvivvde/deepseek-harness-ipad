@@ -15,6 +15,8 @@ check:
 	@bash -n scripts/doctor.sh
 	@python3 -c "import ast; from pathlib import Path; [ast.parse(p.read_text()) for p in Path('runtime').glob('*.py')]"
 	@python3 -c "import ast; from pathlib import Path; [ast.parse(p.read_text()) for p in Path('runtime/app').glob('*.py')]"
+	@python3 -c "import ast; from pathlib import Path; [ast.parse(p.read_text()) for p in Path('runtime/release').glob('*.py')]"
+	@for f in runtime/release/*.sh; do bash -n $$f || exit 1; done
 	@node --check runtime/app/worker-bridge.js
 	@node --check runtime/app/session-recovery.js
 	@node --check runtime/app/connector.js
@@ -28,10 +30,12 @@ test:
 	@swift build --package-path ios/HarnessApp --product home-recovery-probe
 	@node --test runtime/app/test_recovery.mjs
 	@node --test runtime/app/test_bridge.mjs
+	@node --test runtime/app/test_startup.mjs
 	@node --test runtime/app/test_pnpm.mjs
 	@node --test runtime/native-git/test_native_git.mjs
 	@python3 -m unittest discover -s runtime/app -p test_build.py
 	@python3 -m unittest discover -s runtime/tests
+	@python3 -m unittest discover -s runtime/release
 
 web:
 	@node runtime/app/prepare.mjs

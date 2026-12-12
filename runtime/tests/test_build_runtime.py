@@ -33,5 +33,22 @@ class RuntimeBuildTests(unittest.TestCase):
             self.assertIn('Output already exists', result.stderr)
             self.assertEqual(seed.read_bytes(), b'preserve this disk')
 
+    def test_worker_guest_rejects_unpinned_pnpm_before_disk_creation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pnpm = root / 'pnpm.tgz'
+            pnpm.write_bytes(b'untrusted')
+            baseline = json.loads((BUILDER.parent / 'inputs.lock.json').read_text())
+            baseline['inputs'] = []
+            lock = root / 'lock.json'
+            lock.write_text(json.dumps(baseline))
+            result = subprocess.run([sys.executable, str(BUILDER), '--inputs', str(root), '--lock', str(lock),
+                                     '--output', str(root / 'system'), '--pnpm-archive', str(pnpm),
+                                     '--mke2fs', 'false', '--unsquashfs', 'false'], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('pnpm integrity mismatch', result.stderr)
+            self.assertFalse((root / 'system').exists())
+
+
 if __name__ == '__main__':
     unittest.main()

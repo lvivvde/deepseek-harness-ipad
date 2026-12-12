@@ -136,7 +136,31 @@ public final class AppHost: @unchecked Sendable {
 
     // MARK: Projects
 
+    /// Open the native stores in registry order before the Worker restores its session. Linux
+    /// preparation remains asynchronous. Verification launches can select just one project.
+    public func openWorkspaces(only name: String? = nil) throws {
+        var existing = registry.projects
+        if name == nil, let preferred = registry.preferredLinux,
+           let index = existing.firstIndex(where: { $0.id == preferred }) {
+            let selected = existing.remove(at: index)
+            existing.insert(selected, at: 0)
+        }
+        if existing.isEmpty {
+            _ = try openProject(registry.create(name: "默认工作区", pluginEnabled: true))
+            return
+        }
+        for project in existing where name == nil || project.name == name {
+            _ = try openProject(project)
+        }
+    }
+
     private func opened(_ id: String) -> Open? { lock.lock(); defer { lock.unlock() }; return open[id] }
+
+    /// Native editors borrow the exact project gateway used by the official tools.
+    public func documents(for projectID: String) throws -> ProjectDocuments {
+        guard let project = opened(projectID) else { throw AppError("PROJECT_NOT_OPEN") }
+        return ProjectDocuments(id: projectID, tools: project.tools)
+    }
 
     /// Opening never waits for Linux: a plugin project starts its preparation in the background.
     private func openProject(_ project: AppProject) throws -> AppProject {
@@ -249,6 +273,13 @@ public final class AppHost: @unchecked Sendable {
     }
 
     // MARK: Linux
+
+    public func command(in projectID: String, text: String) throws -> WorkspaceCommand {
+        guard let project = opened(projectID) else { throw AppError("PROJECT_NOT_OPEN") }
+        guard let current = plugin.boundProject else { throw AppError("LINUX_NOT_READY") }
+        guard current == projectID else { throw AppError(LinuxPlugin.boundToOtherProjectCode) }
+        return try WorkspaceCommand(host: self, mount: project.project.mount, text: text)
+    }
 
     /// Runs one command on Linux in the project whose mount holds `cwd`. The command is never retried,
     /// here or natively.
@@ -442,6 +473,7 @@ public final class AppHost: @unchecked Sendable {
         let workspace = registry.workspace(target.project)
         do { try Self.writeIdentity(id, workspace) } catch { throw LinuxPlugin.LaunchFailure("IDENTITY_WRITE_FAILED") }
         let rpc = machine.rpc
+        defer { machine.discardBootArchive() }
         try LinuxBringUp(rpc: rpc, boot: { [self] _ in
                              lock.lock(); boots += 1; lock.unlock()
                              try machine.boot(workspace: workspace)

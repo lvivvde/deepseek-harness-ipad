@@ -55,10 +55,17 @@ final class AppModel: ObservableObject {
     @Published private(set) var projects: [ProjectRow] = []
     @Published private(set) var linux = "…"
     @Published private(set) var boundProject: String?
+    @Published private(set) var preferredProject: String?
+    @Published private(set) var savingPreference = false
     @Published private(set) var diagnostic: String?
     @Published private(set) var failure: String?
     @Published private(set) var webStarted = false
-    @Published private(set) var lastEvent: String?
+    @Published private(set) var workbenchReady = false
+    @Published private(set) var workspacesReady = false
+    @Published private(set) var webFailure: String?
+    #if os(iOS)
+    lazy var composer = NativeComposer(root: root)
+    #endif
     @Published private(set) var sessionPhase = "NOT_STARTED"
     @Published private(set) var sessionDiagnosis: String?
     @Published private(set) var sessionFailure: String?
@@ -67,81 +74,140 @@ final class AppModel: ObservableObject {
     @Published private(set) var previewPorts: [Int] = []
     @Published private(set) var previewURL: URL?
 
-    let web: WebHost?
-    private let host: AppHost?
+    private(set) var web: WebHost?
+    private(set) var host: AppHost?
+    private let root: URL
     private let key = KeyBox()
     private let background = DispatchQueue(label: "app.model", qos: .userInitiated)
     private var timer: Timer?
+    private var readyFallback: Task<Void, Never>?
+    private let startup = LaunchMetrics()
 
     init() {
-        let fileManager = FileManager.default
-        // A verification run may point the data root at an ignored directory; the default is the App's own.
-        let root = ProcessInfo.processInfo.environment["HARNESS_CANDIDATE_ROOT"].map { URL(fileURLWithPath: $0) }
-            ?? fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(Self.bundleIdentifier)
+        let environment = ProcessInfo.processInfo.environment
+        root = environment["HARNESS_CANDIDATE_ROOT"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(Self.bundleIdentifier)
+        startup.mark(.model)
+        startup.logs = root.appendingPathComponent("logs")
+        // Neither the JavaScript engine nor the registry must run before the first native frame.
+        background.async { [weak self, root, key] in
+            do {
+                let host = try Self.makeHost(root: root, key: key)
+                DispatchQueue.main.async { self?.attach(host, environment: environment) }
+            } catch {
+                let code = (error as? AppError)?.code ?? "APP_SETUP_FAILED"
+                DispatchQueue.main.async { self?.failure = code }
+            }
+        }
+    }
+
+    nonisolated private static func makeHost(root: URL, key: KeyBox) throws -> AppHost {
         let logs = root.appendingPathComponent("logs")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let resources = Bundle.main.resourceURL!
         let webRoot = resources.appendingPathComponent("Web")
         let inputs = resources.appendingPathComponent("LinuxInputs")
-        var made: (AppHost, WebHost)?
-        var failure: String?
-        do {
-            try fileManager.createDirectory(at: logs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let registry = try ProjectRegistry(root: root.path)
-            let token = try String(contentsOf: inputs.appendingPathComponent("token-private"), encoding: .utf8)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let machine = try Self.machine(resources: resources, inputs: inputs, token: token, logs: logs)
-            let scripts = try AppHost.gitScriptNames.map {
-                (name: $0, source: try String(contentsOf: webRoot.appendingPathComponent($0), encoding: .utf8))
-            }
-            let box = key
-            // A pasted key often carries a space or line break, which the gateway would refuse as missing.
-            let host = AppHost(registry: registry, machine: machine, gitScripts: scripts,
-                               model: ModelGateway(key: { box.value }),
-                               modelKey: { value in
-                                   if let value { box.set(value.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                                   return box.value != nil
-                               })
-            made = (host, WebHost(host: host, webRoot: webRoot, logs: logs))
-        } catch let error as AppError {
-            failure = error.code
-        } catch {
-            failure = "APP_SETUP_FAILED"
+        let registry = try ProjectRegistry(root: root.path)
+        var rng = SystemRandomNumberGenerator()
+        let token = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &rng)) }.joined()
+        let machine = try Self.machine(resources: resources, inputs: inputs, token: token, logs: logs)
+        let scripts = try AppHost.gitScriptNames.map {
+            (name: $0, source: try String(contentsOf: webRoot.appendingPathComponent($0), encoding: .utf8))
         }
-        host = made?.0
-        web = made?.1
-        self.failure = failure
-        web?.onEvent = { [weak self] in self?.lastEvent = $0 }
-        // A device acceptance launch runs one gate 1 phase on its own project; see `Gate1Probe`.
-        if let host, let phase = ProcessInfo.processInfo.environment["HARNESS_CANDIDATE_GATE1"].flatMap(Gate1Probe.Phase.init) {
-            Thread.detachNewThread { Gate1Probe.run(phase, host: host) }
-        }
-        // A #17 or #18 measurement launch runs one phase; see `MeasureProbe`.
-        if let host, let phase = ProcessInfo.processInfo.environment["HARNESS_CANDIDATE_MEASURE"].flatMap(MeasureProbe.Phase.init) {
-            let bundle = Bundle.main.bundlePath
-            let project = ProcessInfo.processInfo.environment["HARNESS_CANDIDATE_MEASURE_PROJECT"]
-            let remote = ProcessInfo.processInfo.environment["HARNESS_CANDIDATE_MEASURE_REMOTE"]
-            Thread.detachNewThread { MeasureProbe.run(phase, host: host, bundle: bundle, project: project, remote: remote) }
-        }
-        // A probe launch drives its own project; every other launch opens the projects and shows the page.
-        let environment = ProcessInfo.processInfo.environment
-        if environment["HARNESS_CANDIDATE_GATE1"] == nil, environment["HARNESS_CANDIDATE_MEASURE"] == nil {
-            launch(only: environment["HARNESS_CANDIDATE_OPEN"])
-        }
-        refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        }
+        return AppHost(registry: registry, machine: machine, gitScripts: scripts,
+                       model: ModelGateway(key: { key.value }), modelKey: { value in
+            if let value { key.set(value.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            return key.value != nil
+        })
+    }
+
+    private func attach(_ host: AppHost, environment: [String: String]) {
+        self.host = host
         #if os(macOS)
-        // QEMU is a child process on macOS and would outlive the App; quitting stops it.
-        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) {
-            [host = self.host] _ in host?.shutdown()
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            host.shutdown()
         }
         #endif
+        if let phase = environment["HARNESS_CANDIDATE_GATE1"].flatMap(Gate1Probe.Phase.init) {
+            Thread.detachNewThread { Gate1Probe.run(phase, host: host) }
+            return
+        }
+        if let phase = environment["HARNESS_CANDIDATE_MEASURE"].flatMap(MeasureProbe.Phase.init) {
+            let bundle = Bundle.main.bundlePath
+            let project = environment["HARNESS_CANDIDATE_MEASURE_PROJECT"]
+            let remote = environment["HARNESS_CANDIDATE_MEASURE_REMOTE"]
+            Thread.detachNewThread { MeasureProbe.run(phase, host: host, bundle: bundle, project: project, remote: remote) }
+            return
+        }
+        let opening = Task.detached(priority: .userInitiated) {
+            try host.openWorkspaces(only: environment["HARNESS_CANDIDATE_OPEN"])
+        }
+        // WebKit can load the page and decompress the VFS while Swift opens the native workspaces.
+        // All native bridge requests (especially restore) wait for the same opening task.
+        let page = WebHost(host: host, webRoot: Bundle.main.resourceURL!.appendingPathComponent("Web"),
+                           logs: root.appendingPathComponent("logs"), opening: opening)
+        web = page
+        page.onEvent = { [weak self] in self?.webEvent($0) }
+        webStarted = true
+        startup.mark(.web)
+        page.start { [weak self] in self?.webFailure = $0 }
+        Task {
+            do {
+                try await opening.value
+                startup.mark(.projects)
+                preferredProject = host.registry.preferredLinux
+                workspacesReady = true
+                refresh()
+                timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak model = self] _ in
+                    MainActor.assumeIsolated { model?.refresh() }
+                }
+            } catch {
+                failure = (error as? AppError)?.code ?? "WORKSPACE_OPEN_FAILED"
+            }
+        }
+    }
+
+    func inputMounted() { startup.mark(.input) }
+
+    private func webEvent(_ event: String) {
+        switch event {
+        case "installed":
+            startup.mark(.worker)
+            // A restored plugin/settings tab can be perfectly usable with no composer at all.
+            readyFallback?.cancel()
+            readyFallback = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(4)) }
+                catch { return }
+                guard let self, !workbenchReady, webFailure == nil else { return }
+                workbenchReady = true
+            }
+        case "workbench-ready":
+            readyFallback?.cancel()
+            startup.mark(.workbench)
+            webFailure = nil
+            workbenchReady = true
+        case "webcontent-terminated":
+            readyFallback?.cancel()
+            webFailure = nil
+            workbenchReady = false
+        case "worker-error", "connect-failed", "page-failed":
+            readyFallback?.cancel()
+            webFailure = event
+            workbenchReady = false
+        default: break
+        }
+    }
+
+    func reloadPage() {
+        readyFallback?.cancel()
+        webFailure = nil
+        workbenchReady = false
+        web?.reload { [weak self] in self?.webFailure = $0 }
     }
 
     /// Homebrew QEMU as a child process on macOS; on iPad the bundled QEMU framework inside this process,
     /// which ends with it.
-    private static func machine(resources: URL, inputs: URL, token: String, logs: URL) throws -> GuestMachine {
+    nonisolated private static func machine(resources: URL, inputs: URL, token: String, logs: URL) throws -> GuestMachine {
         #if os(macOS)
         return try QemuMachine(.init(inputs: inputs.path, token: token, logs: logs.path))
         #else
@@ -153,43 +219,44 @@ final class AppModel: ObservableObject {
         #endif
     }
 
-    /// Opens every project as a workspace of the official page, then loads it. A first launch makes a
-    /// default project with Linux, so the page never falls back to a workspace of its own.
-    private func launch(only name: String?) {
-        call(["operation": "status"]) { [weak self] reply in
-            guard let self else { return }
-            let rows = (reply["projects"] as? [[String: Any]] ?? []).compactMap(ProjectRow.init)
-            if rows.isEmpty {
-                call(["operation": "project-create", "name": Self.defaultProject, "pluginEnabled": true]) { [weak self] reply in
-                    guard let id = (reply["project"] as? [String: Any])?["id"] as? String else { return }
-                    self?.openAll([id])
-                }
-            } else {
-                openAll(rows.filter { name == nil || $0.name == name }.map(\.id))
-            }
-        }
-    }
-
-    static let defaultProject = "默认工作区"
-
-    private func openAll(_ ids: [String]) {
-        guard let id = ids.first else { return startWeb() }
-        call(["operation": "project-open", "id": id]) { [weak self] _ in self?.openAll(Array(ids.dropFirst())) }
-    }
-
-    private func startWeb() {
-        guard let web, !webStarted else { return }
-        webStarted = true
-        web.start { [weak self] in self?.failure = $0 }
-        refresh()
-    }
-
     /// Only after the user confirmed: whatever the lost writer left in the workspace is kept as is.
     func releaseWriter(_ id: String) {
         failure = nil
         call(["operation": "writer-release", "id": id]) { [weak self] reply in
             if let status = reply["status"] as? String, status != "RELEASED" { self?.failure = status }
             self?.refresh()
+        }
+    }
+
+    func createWorkspace(_ name: String, completion: @escaping @MainActor (Result<String, AppError>) -> Void) {
+        guard workspacesReady else { return completion(.failure(AppError("PROJECT_NOT_OPEN"))) }
+        call(["operation": "project-create", "name": name, "pluginEnabled": true], reportFailure: false) { result in
+            guard let created = result["project"] as? [String: Any], let id = created["id"] as? String else {
+                return completion(.failure(AppError(result["error"] as? String ?? "PROJECT_REFUSED")))
+            }
+            self.call(["operation": "project-open", "id": id], reportFailure: false) { reply in
+                guard let project = reply["project"] as? [String: Any], let row = ProjectRow(project), row.open else {
+                    return completion(.failure(AppError(reply["error"] as? String ?? "PROJECT_NOT_OPEN")))
+                }
+                self.projects = self.projects.filter { $0.id != id } + [row]
+                self.web?.projectOpened(project)
+                self.refresh()
+                completion(.success(id))
+            }
+        }
+    }
+
+    func preferLinux(_ project: String?) {
+        guard let host, workspacesReady, !savingPreference else { return }
+        savingPreference = true
+        Task {
+            defer { savingPreference = false }
+            do {
+                try await Task.detached(priority: .userInitiated) { try host.registry.preferLinux(project) }.value
+                preferredProject = project
+            } catch {
+                failure = (error as? AppError)?.code ?? "PREFERENCE_SAVE_FAILED"
+            }
         }
     }
 
@@ -220,36 +287,44 @@ final class AppModel: ObservableObject {
     func freshSession() {
         call(["operation": "session-fresh"]) { [weak self] reply in
             guard reply["fresh"] as? Bool == true else { return }
-            self?.web?.view.reload()
+            self?.reloadPage()
             self?.refresh()
         }
     }
 
+    private var refreshing = false
     func refresh() {
+        guard host != nil, !refreshing else { return }
+        refreshing = true
         call(["operation": "status"]) { [weak self] reply in
             guard let self else { return }
+            refreshing = false
             let rows = (reply["projects"] as? [[String: Any]] ?? []).compactMap(ProjectRow.init)
             if rows != projects { projects = rows }
             let session = reply["session"] as? [String: Any]
-            sessionPhase = session?["phase"] as? String ?? "NOT_STARTED"
-            sessionDiagnosis = session?["diagnosis"] as? String
-            sessionFailure = session?["failure"] as? String
-            sessionSavedAt = (session?["savedAt"] as? Double).map(Date.init(timeIntervalSince1970:))
-            linux = reply["linux"] as? String ?? "…"
-            boundProject = reply["boundProject"] as? String
+            update(\.sessionPhase, session?["phase"] as? String ?? "NOT_STARTED")
+            update(\.sessionDiagnosis, session?["diagnosis"] as? String)
+            update(\.sessionFailure, session?["failure"] as? String)
+            update(\.sessionSavedAt, (session?["savedAt"] as? Double).map(Date.init(timeIntervalSince1970:)))
+            update(\.linux, reply["linux"] as? String ?? "…")
+            update(\.boundProject, reply["boundProject"] as? String)
             let record = reply["diagnostic"] as? [String: Any]
-            diagnostic = record.map { "\($0["code"] as? String ?? "?") · \($0["stage"] as? String ?? "?")" }
+            update(\.diagnostic, record.map { "\($0["code"] as? String ?? "?") · \($0["stage"] as? String ?? "?")" })
         }
     }
 
-    private func call(_ body: [String: Any], _ done: @escaping @MainActor ([String: Any]) -> Void) {
+    private func update<T: Equatable>(_ path: ReferenceWritableKeyPath<AppModel, T>, _ value: T) {
+        if self[keyPath: path] != value { self[keyPath: path] = value }
+    }
+
+    private func call(_ body: [String: Any], reportFailure: Bool = true, _ done: @escaping @MainActor ([String: Any]) -> Void) {
         guard let host else { return }
         nonisolated(unsafe) let request = body
         background.async {
             nonisolated(unsafe) let reply = host.handle(request)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if let code = reply["error"] as? String { self.failure = code }
+                    if reportFailure, let code = reply["error"] as? String { self.failure = code }
                     done(reply)
                 }
             }

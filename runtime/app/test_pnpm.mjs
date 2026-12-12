@@ -74,7 +74,7 @@ function registry(packages, tags = {}) {
   return {fetch, requests, tarballs};
 }
 
-function load(fetch, prelude = '') {
+function load(fetch, prelude = '', builtins = ['node:path', 'node:fs', 'node:fs/promises', 'node:http']) {
   const vfs = memoryVfs(), store = new Map(), logs = [];
   const native = async (operation, fields) => {
     if (operation === 'package-put') {
@@ -88,7 +88,7 @@ function load(fetch, prelude = '') {
     if (operation === 'package-keep') { for (const key of [...store.keys()]) if (!fields.integrities.includes(key)) store.delete(key); return {}; }
     throw new Error('unexpected ' + operation);
   };
-  const context = {fetch, Response, Blob, DecompressionStream, TextDecoder, TextEncoder, AbortSignal, crypto, atob, btoa, URL,
+  const context = {builtins, fetch, Response, Blob, DecompressionStream, TextDecoder, TextEncoder, AbortSignal, crypto, atob, btoa, URL,
     vfsRef: () => vfs, native, logs, Uint8Array, JSON, Promise, Map, Set, setTimeout, clearTimeout, console};
   context.self = context;
   context.spawn = (program, args, options) => {
@@ -114,7 +114,7 @@ function spawn$1(program, args, options) { return self.spawn(program, args, opti
 const requireActiveVfs = () => self.vfsRef();
 const requireActiveModuleLoader = () => ({internal: {resolveSync: (specifier, parentURL) => {
   if (specifier === 'present/package.json') return {url: 'file:///dsh/home/node_modules/present/package.json', parentURL};
-  if (['node:path', 'node:fs', 'node:fs/promises', 'node:http'].includes(specifier)) return {format: 'builtin', url: specifier};
+  if (self.builtins.includes(specifier)) return {format: 'builtin', url: specifier};
   throw new Error('webworker modules: cannot resolve "' + specifier + '"');
 }}});
 const candidateNative = (operation, fields) => self.native(operation, fields);
@@ -327,17 +327,45 @@ test('installed ES modules are lowered for the Worker loader; the stored tarball
   assert.deepEqual([...app.store.values()], [...fixture.tarballs.values()].map(bytes => bytes.toString('base64')));
 });
 
-test('community plugins install from npmjs', {skip: !process.env.HARNESS_LIVE_REGISTRY && 'set HARNESS_LIVE_REGISTRY=1'}, async () => {
-  for (const [spec, expectation] of [['@jonathanleelx/dsh-balance', /Done/], ['dsh-free-search', /Done/], ['dsh-cost-meter', /Done/],
-    ['@liustack/modsearch', /Done/], ['dsh-pet', /ERR_PNPM_TOO_LARGE|ERR_PNPM_IGNORED_BUILDS|ERR_PNPM_UNSUPPORTED_PLATFORM/]]) {
-    const app = load(fetch);
-    const result = await app.pnpm('add', spec);
-    console.log(spec, result.exitCode, (result.stdout + result.stderr).trim().split('\n').slice(-2).join(' | '));
-    assert.match(result.stdout + result.stderr, expectation);
-    if (result.exitCode === 0) {
-      const name = spec;
-      const manifest = JSON.parse(app.text(`${profile}/node_modules/${name}/package.json`));
-      assert.ok(manifest.dsh?.bundle, `${spec} declares dsh.bundle`);
-    }
+// Read the actual pinned runtime table. Node on the host has additional APIs the iPad Worker lacks.
+function officialBuiltins() {
+  const worker = readFileSync(path.join(workerDependencies, 'node_modules/@deepseek-ai/dsh-experimental-webworker-runtime/lib/worker.js'), 'utf8');
+  const entries = worker.match(/^const BUILTINS = \{\n([\s\S]*?)^\};/m)?.[1];
+  assert.ok(entries, 'Worker builtin table changed');
+  const modules = [...entries.matchAll(/^\s*"?([\w/]+)"?: \(\) =>/gm)].map(row => 'node:' + row[1]);
+  assert.equal(modules.length, entries.trim().split('\n').length);
+  assert.ok(worker.includes('["node:process", "process"]'));
+  return [...modules, 'node:process'];
+}
+
+test('npmjs plugin compatibility matches the pinned iPad samples', {skip: !process.env.HARNESS_LIVE_REGISTRY && 'set HARNESS_LIVE_REGISTRY=1'}, async t => {
+  const builtins = officialBuiltins();
+  for (const [name, version, rejection, missing] of [
+    ['@jonathanleelx/dsh-balance', '0.1.0'],
+    ['@liustack/modsearch', '5.10.17'],
+    ['dsh-free-search', '1.0.11', 'ERR_PNPM_UNSUPPORTED_PLATFORM', ['node:dns', 'node:https', 'node:tls']],
+    ['dsh-cost-meter', '1.9.111', 'ERR_PNPM_UNSUPPORTED_PLATFORM', ['node:diagnostics_channel']],
+    ['dsh-pet', '0.4.14', 'ERR_PNPM_TOO_LARGE'],
+  ]) {
+    const spec = name + '@' + version;
+    await t.test(spec, async () => {
+      const app = load(fetch, '', builtins);
+      const result = await app.pnpm('add', spec);
+      const manifestPath = profile + '/node_modules/' + name + '/package.json';
+      assert.equal(result.exitCode, rejection ? 1 : 0, result.stderr);
+      if (rejection) {
+        assert.ok(result.stderr.includes(rejection), result.stderr);
+        if (missing) assert.deepEqual([...result.stderr.matchAll(/needs (node:[\w/]+)/g)].map(m => m[1]).sort(), missing);
+        assert.equal(app.vfs.files.has(manifestPath), false);
+        assert.equal(app.vfs.files.has(profile + '/candidate-lock.json'), false);
+        assert.equal(app.store.size, 0);
+      } else {
+        assert.match(result.stdout, /Done/);
+        const manifest = JSON.parse(app.text(manifestPath));
+        assert.equal(manifest.version, version);
+        assert.ok(manifest.dsh?.bundle, spec + ' declares dsh.bundle');
+        assert.ok(app.store.size > 0);
+      }
+    });
   }
 });

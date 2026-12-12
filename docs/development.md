@@ -2,7 +2,7 @@
 
 ## 环境检查
 
-在仓库根目录执行：
+在 Git 工作区根目录运行以下命令。只想安装现成的 IPA 时，直接使用[签名与安装指南](../runtime/release/README.md#签名和安装)。
 
 ```sh
 make doctor
@@ -24,15 +24,30 @@ make doctor
 
 Xcode 装在别处时调整路径。这个设置只影响当前终端；也可以在 Xcode 的 Locations 设置里选择完整 Xcode。
 
-## 构建路径
+## 选择构建目标
 
-只有一条：
+先按[运行时准备说明](../runtime/README.md#准备网页和测试依赖)安装两套锁定的 npm 依赖并运行 `make web`。开发时使用主干，复核公开包时使用同一发布标签。
 
-1. 准备依赖、Linux guest（`build/guest`）和 QEMU 执行器（`build/executor`），见 [Linux 运行时与 App 构建输入](../runtime/README.md)。guest 要在 Linux 上构建。
-2. `make web` 生成网页根目录 `build/app/Web`。
-3. `make app` 构建 macOS 版，或 `make ipad` 构建 iPad 版。签名和安装见 [App 说明](../ios/HarnessApp/README.md)。
+| 目标 | 需要准备 | 运行 |
+| --- | --- | --- |
+| 无设备测试 | 工作台资源、Swift、Node 和 Python | 下方的 `make test` |
+| macOS App | 工作台资源、`build/guest`，运行 Linux 时需要本机 QEMU | `make app` |
+| iPad 未签名 App | 工作台资源、`build/guest` 和 `build/executor` | `make ipad` |
+| iPad 可分发的未签名 IPA | 另准备已核验的源码与第三方声明，使用自建执行器 | [发布构建与审计](../runtime/release/README.md#重建未签名包) |
 
-`make test` 不需要设备。其中的 Worker 恢复测试读 `build/app/Web`，所以先运行一次 `make web`。
+[Linux 系统盘](../runtime/README.md#构建-linux)需要在 Linux 上构建。iPad 的[执行器](../runtime/README.md#自建-ipad-执行器)在 Mac 上编译，若使用 `build/ios-executor/executor` 目录，直接给 `runtime/app/build.py` 传 `--executor build/ios-executor/executor`。`make ipad` 只生成 App。需要签名 IPA 时参阅[自行编译并安装](../ios/HarnessApp/README.md#签名并安装到-ipad)。
+
+## 测试
+
+准备好 `build/app/Web` 后运行以下命令。`HARNESS_TEST_MODULES` 指向锁定依赖，供镜像构建测试使用。
+
+```sh
+HARNESS_TEST_MODULES="$PWD/build/test-dependencies/harness/node_modules" make test
+```
+
+另用 `HARNESS_LIVE_REGISTRY=1 node --test runtime/app/test_pnpm.mjs` 检查五个真实插件样本的安装和拒绝结果。该项访问 npm，不调用模型。1.1.0 的[验收记录](validation/native-startup-ipa.md)区分默认测试、可选联网测试和真机结果。
+
+在设备上操作前先读[连接说明](validation/ipad-device-automation.md)。[独立 UI 测试](../runtime/acceptance/ipad/README.md)使用已经签名并安装的 App，执行时会重启其进程。
 
 ## 凭据与签名
 

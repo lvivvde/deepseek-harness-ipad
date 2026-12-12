@@ -1,6 +1,6 @@
 # #23 开发服务器预览与 HMR 验收
 
-对应 [#23](https://github.com/lvivvde/deepseek-harness-ipad/issues/23) 中的端口预览与 HMR。真机证据只来自独立 bundle ID 的候选 App，macOS 只算回归证据。插件安装见 [插件安装验收](issue23-plugins.md)；键盘与中文输入法、前后台保持见 [键盘与前后台验收](issue23-keyboard.md)；模型调用插件另行记录。
+对应 [#23](https://github.com/lvivvde/deepseek-harness-ipad/issues/23) 中的端口预览与 HMR。iPad 分别记录候选版和 1.1.0 Beta 1 重签包的结果。macOS 仅供回归比较。插件安装见 [插件安装验收](issue23-plugins.md)；键盘与中文输入法、前后台保持见 [键盘与前后台验收](issue23-keyboard.md)；模型调用插件另行记录。
 
 ## 阈值（用户 2026-10-19 确认）
 
@@ -28,8 +28,11 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | macOS（2026-10-19） | passed | 2.8 s | 169.0 s | 2.7 s | 5.6 s | 228、58、117、87、50，全部 `update` | 87 / 228 ms | 运行中 | 1 |
 | iPad（2026-10-19，r26） | passed | 9.9 s | 114.6 s | 28.5 s | 38.4 s | 338、120、108、125、140，全部 `update` | 125 / 338 ms | 运行中 | 1 |
+| iPad（2026-12-13，1.1.0 Beta 1） | passed | 9.926 s | 119.783 s | 28.748 s | 38.674 s | 365、119、122、120、146，全部读到新内容 | 122 / 365 ms | 运行中 | 1 |
 
-iPad 上服务器就绪的 28.5 s 中，24.1 s 花在 Vite 开始监听之前（Node 在 TCG 下加载 Vite）。HMR 远低于阈值：轮询间隔 100 ms，9P 上的 stat 很快。每次编辑后，预览都返回了新内容。
+[Beta 1 重签包](native-startup-ipa.md#linux)沿用上面的阈值。合计为 Linux 启动与服务器启动的耗时之和，`npm ci` 另计。
+
+r26 在 iPad 上服务器就绪的 28.5 s 中，24.1 s 花在 Vite 开始监听之前（Node 在 TCG 下加载 Vite）。HMR 远低于阈值：轮询间隔 100 ms，9P 上的 stat 很快。每次编辑后，预览都返回了新内容。
 
 ## 原生面板手动检查（2026-10-21，iPad r28，用户报告）
 

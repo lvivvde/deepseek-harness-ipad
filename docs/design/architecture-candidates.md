@@ -1,6 +1,6 @@
 # iPad 本地执行架构基线
 
-状态：2026-10-02 用户确认，选定作为原型验证基线；尚未构建或真机验收。对应 [决策：满足本地执行约束的 Harness 架构与语言怎么选？](https://github.com/lvivvde/deepseek-harness-ipad/issues/5)。
+本文保留 2026-10-02 原型选型时的假设。之后已采纳 [ADR 0003](../adr/0003-native-worker-with-project-linux.md)，当前架构和实测数据见[发布验收](../validation/native-startup-ipa.md)。对应 [决策：满足本地执行约束的 Harness 架构与语言怎么选？](https://github.com/lvivvde/deepseek-harness-ipad/issues/5)。
 
 ## 已确认约束
 

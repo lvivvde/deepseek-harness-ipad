@@ -1,6 +1,6 @@
 # 方案500：统一写租约、版本冲突与变更 generation 验证
 
-2026-10-05，北京时间。用户要求“继续推进”，按交接中记录的下一关口执行。继续 [Issue32](https://github.com/lvivvde/deepseek-harness-ipad/issues/32)、[PR36](https://github.com/lvivvde/deepseek-harness-ipad/pull/36)。上一轮结果见[共享/RPC 报告](plan500-sharing-rpc.md)，源码与复跑入口见[写租约探针](../../runtime/prototypes/plan500-lease/README.md)。
+2026-10-05，北京时间。用户要求“继续推进”，按交接中记录的下一关口执行。继续 [Issue32](https://github.com/lvivvde/deepseek-harness-ipad/issues/32)、[PR36](https://github.com/lvivvde/deepseek-harness-ipad/pull/36)。上一轮结果见[共享/RPC 报告](plan500-sharing-rpc.md)，源码与复跑入口见[写租约探针](https://github.com/lvivvde/deepseek-harness-ipad/blob/1290821f4f3930748df6dad84555c6e703a80d23/runtime/prototypes/plan500-lease/README.md)。
 
 ## 结论
 

@@ -6,7 +6,7 @@
 
 只安装现成包时，准备 Mac、完整 Xcode、Python 3.11+、自己的 Apple 开发团队和已配对的 iPad。先在 Xcode 的 Accounts 中登录，按 Xcode 的设备提示准备开发环境。无需编译 Linux、下载四个依赖归档或安装 Node。
 
-1. 下载同一发布中的 `DeepSeekHarness-1.1.0-unsigned.ipa`、`SHA256SUMS` 和项目源码。把前两项放到项目的 `build/downloads/`，核对发布页列出的 SHA-256。校验和能检测下载差错，请同时核对来源与标签。
+1. 从[同一发布](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1)下载 `DeepSeekHarness-1.1.0-unsigned.ipa`、`SHA256SUMS` 和 `DeepSeekHarness-1.1.0-project.tar.gz`。解开项目源码包，进入 `DeepSeekHarness-1.1.0/`。运行 `mkdir -p build/downloads`，把 IPA 和校验和放入该目录。请同时核对下载来源、标签和发布页的摘要。
 2. 在忽略的 `build/my-signing.json` 写入自己的团队 ID 与唯一 Bundle ID。这个文件只留在本地。使用仅有基本开发权限的普通 iOS App ID，不要共用其他 App 的标识。更新已装的本应用时沿用原签名身份和 Bundle ID。
 3. 执行下列命令。签名工具先检查包的摘要、目录、架构、版本和三份框架，再用临时的最小 Xcode 工程获取本团队的开发签名。Xcode 的自动签名可能需要联系 Apple，登记所选的 App ID 或更新开发描述文件。签名后工具会重新解包，严格复核签名。它不运行 IPA 中的程序。
 

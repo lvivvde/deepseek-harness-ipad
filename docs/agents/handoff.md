@@ -11,12 +11,14 @@
 
 ## 当前状态
 
-2026-12-13，`codex/native-startup-ipa`，**1.1.0 (2)**，目标标签 [v1.1.0-beta.1](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1)。发布、安装、签名与对应源码步骤以[本版指南](../../runtime/release/README.md)为准。分支基于 `e86c3d1`，不直接改 main。阅读[验收记录](../validation/native-startup-ipa.md)了解测量限度与复现条件。
+2026-12-13，`codex/native-startup-ipa`，**1.1.0 (2)**，提交 `fa1f4c7` 对应已公开的预发布版 [v1.1.0-beta.1](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1)。发布、安装、签名与对应源码步骤以[本版指南](../../runtime/release/README.md)为准。分支基于 `e86c3d1`，不直接改 main。阅读[验收记录](../validation/native-startup-ipa.md)了解测量限度与复现条件。
 
 - iPad 先显示原生草稿，Swift 在后台打开工作区，Linux 准备和官方 Worker 启动并行。空白且未交互时自动转入官方页面，可在运行状态内设置默认停留。原生操作包括草稿确认交接与手动恢复、工作区新建和切换、UTF-8 文本编辑和系统「文件」导入导出、命令与取消、下次启动绑定的 Linux 项目、离线许可页。
 - 用公开未签名包重签、解包验签、真机覆盖安装。9 次启动中位数为原生输入框挂载 69 ms、工作台编辑器就绪 1,127 ms，同一项目 Mac 版为 1,274 ms。冷启动 Linux 约 9.8 秒。Vite 预览、5 次 HMR、双向文件可见、终端、取消、故障后原生写入、DNS、Git 和 npm 通过。独立 HTTPS 探针偶有超时，重复键盘自动化也有 XCTest 等待动画超时，详见验收。
 - 系统盘已从 1,024 MiB 减到 512 MiB，移除重复 Harness。`initramfs.gz` 构建时展开为 cpio，每次运行私下追加临时 token。自建 QEMU、GLib 和 libslirp 取代旧 UTM SE 预编译闭包。参见[分发组件](../design/distribution-components.md)。
 - 默认构建命令、`make doctor`、`make check` 和指定依赖的 `make test` 通过（305 项，另跳过 1 项可选联网测试）。固定插件版本、读取真实 Worker 模块表后，单独运行联网测试 17 项通过。
+- GitHub 发布页与安装指南可匿名访问。已对照 10 个资产的名称、大小和 SHA-256，匿名下载并逐字节核对三个安装文件，另在独立目录重建 IPA。标签保留在发布提交，之后仅更新验收与交接。原有执行器归档草稿未修改。
+- iPad 已清理本轮隔离测试目录，装回正式重签包并正常启动，独立测试运行器已移除。个人 IPA 内 892 个文件与装机目录逐一相同。
 - 本轮未使用用户的模型凭据。上一次真实对话与插件安装卸载证据列在下方 r31b 记录。
 
 ## 合并基础（截至 2026-10-21）
@@ -61,7 +63,7 @@
 
 仍未验证的场景包括独立外接硬件键盘、语音输入法切换、需要 Linux 的社区插件、网页进程被系统结束后的重新加载、断电与系统崩溃。
 
-**下一步** 在另一台设备和自己的团队 ID 下验证安装，补测外接键盘和系统文件提供商完整导入导出。继续调查 XCTest 键盘动画等待和 guest 网络波动。官方插件名输入框仍需防止 iPad 自动纠错和首字母大写。
+**下一步** 在另一台设备上用不同开发团队验证安装，补测外接键盘和系统文件提供商完整导入导出。继续调查 XCTest 键盘动画等待和 guest 网络波动。官方插件名输入框仍需防止 iPad 自动纠错和首字母大写。
 
 桥接层以后可评估对尚未派发的 shell 操作重试 `LEASE_BUSY`，保持不重复执行已有副作用的命令。
 
@@ -97,7 +99,7 @@
 - 清理时注意 `devicectl device copy to --remove-existing-content true` 的作用范围。此次指定 App 的 `tmp` 下单个测试子目录，命令返回错误 7000，复查发现同级的 WebKit GPU 临时目录也消失了。重启后 WebKit 自动重建该目录，网页、工作区与 Linux 状态复验通过。后续避免使用该选项清理共享父目录下的单个子目录。
 - `build/test-dependencies/harness/`、`build/worker-dependencies/`：固定官方依赖（`npm ci` 装出）。设置 `HARNESS_TEST_MODULES="$PWD/build/test-dependencies/harness/node_modules"` 后镜像构建测试不跳过。
 - `build/guest/` 和 `build/executor/Frameworks` 已切换至 1.1.0 无令牌输入和自建三框架。上一个版本的生成物备份在 `build/r32/before/`。历史镜像留在原处。
-- `build/r32/` 包含本轮原始证据、自建执行器、源码缓存和隔离基准。`final/unsigned/` 是公开包候选，`ipad/signed/` 是从它重签的个人包，后者不可上传。`build/ipad-check-20261213/` 为签名参数、独立 UI 运行器及设备原始证据。`runtime/acceptance/ipad/` 提供不含签名信息的 UI 测试。
+- `build/r32/` 包含本轮原始证据、自建执行器、源码缓存和隔离基准。`public-assets/` 是已发布的 10 个文件，`final/unsigned/` 保存未签名包的原始构建，`ipad/signed/` 是从它重签的个人包，后者不可上传。`build/ipad-check-20261213/` 为签名参数、独立 UI 运行器及设备原始证据。`runtime/acceptance/ipad/` 提供不含签名信息的 UI 测试。
 - `build/app/`：`Web/`（网页根目录与 `web-receipt.json`）、`app/`、`ipad/`、`ipad-signed-rNN/`（签名构建与收据，r28 前为改名前的构建）、`run/`（macOS 数据根）。
 - `build/app/device/`：私有设备脚本。`device-private.py`（install、launch、running、terminate、pull 等，依赖 `scripts/device.py`）、`measure-auto-private.py`（内置探针各阶段）、`stack-private.py`（停住取栈再 detach，不杀进程）及历次证据。脚本按可执行名 `DeepSeekHarness` 找进程；r28 及以前的构建叫 `HarnessCandidateApp`。
 - Lima `ubuntu` 内可构建 guest 和跑 Linux 验收，只用隔离盘，不读 iPad 原盘。

@@ -49,3 +49,13 @@ Linux 使用无 JIT 的单核解释执行，原生输入和官方工作台就绪
 - 解包清单、arm64 iOS 平台、主程序和三个 framework 的动态导入与签名命令均已核对。包内无个人 profile、签名目录、用户盘、预置 guest 令牌或本机标识。可疑模式检查中，系统盘的 20 个匹配逐一对应固定软件包中的公开测试向量、算法名和变更日志，按整块哈希、偏移与次数核验。
 - [分发清单](../design/distribution-components.md)列出 908 项来源和 731 条 App 内声明。四份 tar 在空目录解开后重新核验并生成声明，与包内内容一致。两次源码归档均逐字节相同。代码、构建、签名和重链接步骤见[发布指南](../../runtime/release/README.md)。未签名包经过本地 `sign.py` 重签、解包、严格验签、覆盖安装，再完成上述真机回归。
 - `make doctor`、`make check`、`make web`、`make app`、`make ipad` 通过。设置 `HARNESS_TEST_MODULES` 后 `make test` 通过 305 项（Swift 192、Node 59、Python 54），默认跳过 1 项联网测试。单独运行 `HARNESS_LIVE_REGISTRY=1 node --test runtime/app/test_pnpm.mjs`，17 项通过（含已计入默认测试的 11 项和 5 个真实插件子项）。
+
+## 发布后复核
+
+2026-12-13 04:53（北京时间），[预发布版](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1)已公开。版本标签和项目源码归档均指向 `fa1f4c72e2b3e8668de889d1e5d175e4487550d5`。匿名读取 GitHub 的发布清单，10 个资产的文件名、字节数和 SHA-256 均与本地核对通过。个人签名包只在本机使用。
+
+通过公开链接匿名下载 `SHA256SUMS`、`DeepSeekHarness-1.1.0-project.tar.gz` 和 `DeepSeekHarness-1.1.0-unsigned.ipa`，逐字节比对一致。在仓库之外的空目录，用临时用户主目录和这三个文件调用随包签名工具，完成校验和、解包、程序与资源校验。此前真机安装已验证同一 IPA 的完整签名流程。
+
+在新目录解开项目源码，从 npm 本地缓存按锁文件安装，重新构建工作台并重跑 305 项测试，结果与发布前相同。使用四份公开依赖归档、已有的 139 个 Linux 原始输入和已核验的 guest，重新生成 731 条声明，重编译三个 iPad 框架和 App。工作台、声明与发布版逐字节相同。重建的 IPA 也通过 `audit.py`。
+
+两个包的 898 个 ZIP 条目及权限一致。内容有差异的 3 项为 App 可执行文件、QEMU 与 libslirp。可观察到 Mach-O UUID 不同，QEMU 中 15 份生成的解码文件行序也会变化。发布包摘要只用于核对发布资产，不能作为源码重建后的预期值。本次真机数据对应公开包重签后的版本。

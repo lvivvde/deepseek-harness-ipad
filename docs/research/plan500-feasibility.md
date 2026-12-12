@@ -120,7 +120,7 @@
 
 ## 用户授权的隔离原型结果（2026-10-05）
 
-**结论：候选值得继续验证，但尚不支持改选正式架构。** macOS WKWebView 中无需启动 Linux，真实官方 Worker 可启动、创建会话、保存中文标题；Swift 检查点确认后，销毁 Worker、重建官方树并重开会话，JSONL 标题和中文文件可恢复。代码与复跑入口见 [隔离探针](../../runtime/prototypes/plan500-worker/README.md)。以下是本地实测，不由上游文档推断。
+**结论：候选值得继续验证，但尚不支持改选正式架构。** macOS WKWebView 中无需启动 Linux，真实官方 Worker 可启动、创建会话、保存中文标题；Swift 检查点确认后，销毁 Worker、重建官方树并重开会话，JSONL 标题和中文文件可恢复。代码与复跑入口见 [隔离探针](https://github.com/lvivvde/deepseek-harness-ipad/blob/1290821f4f3930748df6dad84555c6e703a80d23/runtime/prototypes/plan500-worker/README.md)。以下是本地实测，不由上游文档推断。
 
 | 项目 | 实际结果与边界 |
 | --- | --- |

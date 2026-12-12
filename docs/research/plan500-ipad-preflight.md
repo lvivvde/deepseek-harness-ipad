@@ -1,6 +1,6 @@
 # 方案500：iPad 研究 App 构建、签名与真机检查
 
-2026-10-06，北京时间。继续 [Issue32](https://github.com/lvivvde/deepseek-harness-ipad/issues/32)、研究分支和 draft [PR36](https://github.com/lvivvde/deepseek-harness-ipad/pull/36)。用户要求“继续执行”，按 [Darwin 报告](plan500-darwin.md)下一关口准备独立研究 App；[源码与复跑入口](../../runtime/prototypes/plan500-ipad/README.md)。
+2026-10-06，北京时间。继续 [Issue32](https://github.com/lvivvde/deepseek-harness-ipad/issues/32)、研究分支和 draft [PR36](https://github.com/lvivvde/deepseek-harness-ipad/pull/36)。用户要求“继续执行”，按 [Darwin 报告](plan500-darwin.md)下一关口准备独立研究 App；[源码与复跑入口](https://github.com/lvivvde/deepseek-harness-ipad/blob/1290821f4f3930748df6dad84555c6e703a80d23/runtime/prototypes/plan500-ipad/README.md)。
 
 ## 当前结论
 

@@ -27,14 +27,14 @@ Swift 包 `DeepSeekHarness` 和 App 外壳。架构见 [ADR 0003](../../docs/adr
 make web
 make app     # macOS，未签名，输出 build/app/app/
 make ipad    # iPad，未签名，输出 build/app/ipad/
-make test
+HARNESS_TEST_MODULES="$PWD/build/test-dependencies/harness/node_modules" make test
 ```
 
 macOS 版用本机的 `/opt/homebrew/bin/qemu-system-aarch64` 跑 Linux，不随包分发。1.1.0 的 iPad 未签名 IPA 约 185 MiB，包内文件展开约 633 MiB，其中只读系统盘 512 MiB。`make ipad` 仅编译 App。完整 IPA 需要另传 [打包选项](../../runtime/release/README.md)。
 
 ## 签名并安装到 iPad
 
-签名只用一个私有 JSON 文件，放在忽略的 `build/` 里：
+以下步骤用于从源码签名，假定已准备网页、guest 和 `build/executor`。安装公开包请用[现成 IPA 重签流程](../../runtime/release/README.md#签名和安装)。签名参数写入私有文件 `build/my-signing.json`。
 
 ```json
 {"DEVELOPMENT_TEAM": "你的团队 ID", "PRODUCT_BUNDLE_IDENTIFIER": "com.example.harness"}
@@ -46,7 +46,7 @@ macOS 版用本机的 `/opt/homebrew/bin/qemu-system-aarch64` 跑 Linux，不随
 
 ```sh
 python3 runtime/app/build.py --sdk iphoneos --signing-file build/my-signing.json --output build/app/ipad-signed
-xcrun devicectl device install app --device <设备> build/app/ipad-signed/derived/Build/Products/Release-iphoneos/DeepSeekHarness.app
+xcrun devicectl device install app --device "你的设备标识" build/app/ipad-signed/derived/Build/Products/Release-iphoneos/DeepSeekHarness.app
 ```
 
 签名的 iPad 构建还会写出 `build/app/ipad-signed/DeepSeekHarness.ipa`，只给自己装（比如用 Xcode 的 Devices 窗口拖进去），不要公开发布。
@@ -58,7 +58,6 @@ xcrun devicectl device install app --device <设备> build/app/ipad-signed/deriv
 - 启动先显示 iPad 原生输入框。正在编辑或存在本地草稿时保持原生页面。可在「运行状态」选择启动时始终停留在草稿页。放入会话时只写入空白且可编辑的官方输入框，用户确认后自行发送。本地保留最近一次已放入的文本，可点「本地草稿」恢复或删除。
 - 方框铅笔、文件夹、终端、运行状态四个按钮对应 ⌘⇧E、⌘O、⌘⇧K、⌘⇧I。可在当前项目或其他工作区操作普通 UTF-8 文件（最大 512 KiB）。可经「文件」导入或导出副本。保存按版本核对，外部已更改时可另存。
 - 原生「运行命令」指明实际绑定工作区，支持最长 120 秒的单条命令和取消。在「运行状态 → Linux → 下次启动」选择另一个工作区后，当前命令不会被重定向。下次完整重启时生效。
-
 - 打开工作台后是官方 Harness 界面，左侧栏有新会话、插件和工作区列表，下方输入框选模型和工作区内修改；终端、文件面板和插件管理也都在里面。
 - 第一次启动自动建好“默认工作区”（启用 Linux 插件）。在工作区选择器里点“新建文件夹”再打开，就是一个新项目。
 - API Key 在官方的首次提示或“设置 → 模型”里输入。Key 只交给 Swift、只留在内存，App 重启后重新输入。

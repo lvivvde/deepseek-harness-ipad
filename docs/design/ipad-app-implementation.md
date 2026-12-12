@@ -1,10 +1,12 @@
-# iPad App 适配实现任务表
+# 旧版 iPad App 适配任务表（2026-10-04 归档）
+
+> 下表记录旧版 M1–M3 的计划和当时状态。后续工作按[原生基础与 Linux 插件路线图](https://github.com/lvivvde/deepseek-harness-ipad/issues/15)完成。现行目录见[单一 App](single-app-plan.md)，验证范围见[发布记录](../validation/native-startup-ipa.md)。
 
 依据：[适配 Spec](ipad-app-spec.md)。2026-10-03 创建，2026-10-04 更新。正式 App 的 M1–M3 核心实现已进入 main；后续容量设置、在线扩容、空间保护和完整工具集合在补齐分支实现。实现完成不等于验收完成；集中真机清单见 [恢复与备份验证](../validation/ipad-recovery-backup.md) 与 [存储与工具补齐](../validation/ipad-storage-tools.md)。
 
 GitHub 追踪入口：[适配规格](https://github.com/lvivvde/deepseek-harness-ipad/issues/15)。五项实现任务已建立：
 
-| 实现任务 | 对应本表 | 当前条件 |
+| 实现任务 | 对应本表 | 2026-10-04 的进度 |
 | --- | --- | --- |
 | [正式应用入口、全屏官方界面与运行环境管理](https://github.com/lvivvde/deepseek-harness-ipad/issues/16) | T1、T4、T5 | 已实现；M1 已交付并经用户试用，完整交互回归仍待集中验收。 |
 | [内置运行时、持久化用户盘与首个开发签名 IPA](https://github.com/lvivvde/deepseek-harness-ipad/issues/17) | T2、T3、T6 | 内置镜像、持久盘与开发 IPA 已交付；工具集合、手动在线扩容与空间保护已补代码，待新包真机验收。 |

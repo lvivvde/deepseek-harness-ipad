@@ -23,6 +23,7 @@ public final class ProjectRegistry: @unchecked Sendable {
     public let root: String
     private let lock = NSLock()
     private var known: [AppProject] = []
+    private var preference: String?
 
     public init(root: String) throws {
         self.root = root
@@ -34,6 +35,25 @@ public final class ProjectRegistry: @unchecked Sendable {
             guard project.id == id else { throw AppError("PROJECT_RECORD_REFUSED") }
             known.append(project)
         }
+        if let value = try? String(contentsOfFile: root + "/linux-project", encoding: .utf8),
+           known.contains(where: { $0.id == value && $0.pluginEnabled }) {
+            preference = value
+        }
+    }
+
+    /// A stable project ID for the next launch. A missing or retired preference never blocks startup.
+    public var preferredLinux: String? {
+        lock.lock(); defer { lock.unlock() }
+        return preference
+    }
+
+    public func preferLinux(_ id: String?) throws {
+        lock.lock(); defer { lock.unlock() }
+        if let id, !known.contains(where: { $0.id == id && $0.pluginEnabled }) {
+            throw AppError("PROJECT_REFUSED")
+        }
+        try Self.durableWrite(Data((id ?? "").utf8), to: root + "/linux-project")
+        preference = id
     }
 
     public var projects: [AppProject] {

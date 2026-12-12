@@ -1,0 +1,150 @@
+// The connector runs in the trusted top-level page before the official entry.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+
+function page() {
+  const logs = [], frames = [], listeners = {};
+  let element, changed;
+  const window = {
+    webkit: {messageHandlers: {log: {postMessage(entry) { logs.push(entry.event); }}}},
+    addEventListener() {},
+  };
+  const document = {
+    addEventListener() {},
+    querySelector(selector) {
+      if (selector.includes('[contenteditable="true"]') && element?.readOnly) return null;
+      if (selector.includes('[data-lexical-editor="true"]') && element?.placeholder) return null;
+      return selector.includes('[data-composer-input]') ? element : null;
+    },
+  };
+  class Worker { addEventListener(name, fn) { listeners[name] = fn; } }
+  class MutationObserver {
+    constructor(callback) { changed = callback; }
+    observe() {}
+    disconnect() { changed = undefined; }
+  }
+  const source = readFileSync(new URL('./connector.js', import.meta.url), 'utf8')
+    .replace("import {connectWorkerHost} from './client.js';", '');
+  vm.runInNewContext(source, {
+    Worker, window, document, MutationObserver, connectWorkerHost: async () => {},
+    requestAnimationFrame: fn => frames.push(fn),
+  });
+  return {
+    logs, window,
+    mount(el) { element = el; changed?.(); },
+    install() { listeners.message({data: {t: 'candidate-log', event: 'installed'}, stopImmediatePropagation() {}}); },
+    paint() { for (const fn of frames.splice(0)) fn(); },
+  };
+}
+
+test('first usable workspace is measured only after the official composer is mounted and painted', () => {
+  const app = page();
+  app.install();
+  app.paint();
+  assert.ok(!app.logs.includes('workbench-ready'));
+  app.mount({});
+  assert.ok(!app.logs.includes('workbench-ready'));
+  app.paint();
+  app.paint();
+  app.mount({});
+  app.paint();
+  assert.equal(app.logs.filter(event => event === 'workbench-ready').length, 1);
+});
+
+test('read-only placeholders are excluded and an editor removed before paint is retried', () => {
+  const app = page();
+  app.install();
+  for (const element of [{readOnly: true}, {placeholder: true}]) {
+    app.mount(element);
+    app.paint();
+    app.paint();
+    assert.ok(!app.logs.includes('workbench-ready'));
+  }
+  app.mount({});
+  app.paint();
+  app.mount(null);
+  app.paint();
+  assert.ok(!app.logs.includes('workbench-ready'));
+  app.mount({});
+  app.paint();
+  app.paint();
+  assert.ok(app.logs.includes('workbench-ready'));
+});
+
+test('native transfer writes the current editor once, without sending or overwriting a restored draft', async () => {
+  const {acceptNativeDraft} = await import('./prepare.mjs');
+  let edits = 0;
+  // The onboarding dialog makes the page inert while the session's Lexical model
+  // remains writable. Only its own editor may decide to accept a programmatic draft.
+  const root = {isContentEditable: false};
+  const runtime = {
+    editor: {getRootElement: () => root, isComposing: () => false, isEditable: () => true},
+    projection: {clipboardText: ''},
+    setDraft(text) { edits++; this.projection.clipboardText = text; },
+  };
+  const app = page();
+  assert.equal(app.window.candidateWriteDraft('hello'), 'unavailable');
+  root.harnessDraft = text => acceptNativeDraft(runtime, root, text);
+  app.mount(root);
+  const text = "中文 ☁️\n第二段\n    \x60quoted\x60 ' $ { }\n";
+  assert.equal(app.window.candidateWriteDraft(text), 'accepted');
+  assert.equal(runtime.projection.clipboardText, text);
+  assert.equal(app.window.candidateWriteDraft(text), 'accepted');
+  assert.equal(app.window.candidateWriteDraft('new'), 'occupied');
+  assert.equal(edits, 1);
+  runtime.projection.clipboardText = '';
+  runtime.editor.isComposing = () => true;
+  assert.equal(app.window.candidateWriteDraft('change'), 'busy');
+  runtime.editor.isComposing = () => false;
+  assert.equal(app.window.candidateWriteDraft('\ufffc'), 'unsupported');
+  runtime.editor.getRootElement = () => null;
+  assert.equal(app.window.candidateWriteDraft('change'), 'unavailable');
+  assert.equal(edits, 1);
+});
+
+test('opening a blank conversation never compiles grammars, real code still loads its language', async () => {
+  const {patchFrontend} = await import('./prepare.mjs');
+  const fixture = 'let z3; function Kk(){const e=Rd({themes:[Zk],langs:Bk,engine:qk});'
+    + 'for(const n of Gk)e.codeToTokens(n.code,{lang:n.lang,theme:"css-variables",tokenizeTimeLimit:0});return e}'
+    + 'function gr(){return z3??=Kk(),z3}setTimeout(()=>{gr()},0).unref?.();';
+  const compiled = [];
+  const app = vm.createContext({
+    Zk: {}, Bk: [], qk: {}, Rd: () => ({codeToTokens: code => compiled.push(code)}),
+    Gk: [{lang: 'typescript', code: 'background example'}],
+    setTimeout(fn) { fn(); return {}; },
+  });
+  vm.runInContext(patchFrontend(fixture), app);
+  assert.deepEqual(compiled, []);
+  vm.runInContext('gr().codeToTokens("real code")', app);
+  assert.deepEqual(compiled, ['real code']);
+  assert.throws(() => patchFrontend(fixture.replace('gr()},0)', 'gr()},5)')), /anchor/);
+});
+
+test('production bundle loading preserves the script bytes without fetching a debugger-only map', async () => {
+  const {patchClient} = await import('./prepare.mjs');
+  const body = 'const source = await localizeSourceMap(await response.text(), url, this.fetch);';
+  const source = 'console.log("中文");\n//# sourceMappingURL=debug.map';
+  const load = vm.runInNewContext('(async response => {' + patchClient(body) + 'return new Blob([source]);})', {Blob});
+  assert.equal(await (await load(new Response(source))).text(), source);
+  assert.throws(() => patchClient(body + body), /anchor/);
+});
+
+test('rebuilding the web root leaves adjacent work and user inputs alone', async t => {
+  const {checkWebOutput} = await import('./prepare.mjs');
+  const {mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const root = mkdtempSync(join(tmpdir(), 'harness-web-test-'));
+  t.after(() => rmSync(root, {recursive: true}));
+  const out = join(root, 'Web');
+  mkdirSync(out);
+  checkWebOutput(out);
+  writeFileSync(join(out, 'untouched.txt'), 'user data');
+  assert.throws(() => checkWebOutput(out), /generated web root/);
+  symlinkSync(out, join(root, 'linked'));
+  assert.throws(() => checkWebOutput(join(root, 'linked')), /generated web root/);
+  writeFileSync(join(out, 'web-receipt.json'), JSON.stringify({files: {'worker.js': 'unknown'}}));
+  assert.throws(() => checkWebOutput(out), /generated web root/);
+});

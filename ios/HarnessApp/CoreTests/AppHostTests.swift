@@ -124,6 +124,116 @@ final class AppHostTests: XCTestCase {
         host.handle(["operation": "execute", "operationId": id, "command": command, "cwd": cwd, "timeoutMs": 5000, "trigger": trigger])
     }
 
+    func testPreferredWorkspaceSurvivesRelaunchWithoutRebindingLiveCommands() throws {
+        let first = try host()
+        let alpha = try first.registry.create(name: "Alpha", pluginEnabled: true)
+        let beta = try first.registry.create(name: "Beta", pluginEnabled: true)
+        let native = try first.registry.create(name: "Native", pluginEnabled: false)
+        try first.openWorkspaces()
+        XCTAssertEqual(first.handle(["operation": "status"])["boundProject"] as? String, alpha.id)
+        try first.registry.preferLinux(beta.id)
+        XCTAssertThrowsError(try first.registry.preferLinux(native.id))
+        XCTAssertThrowsError(try first.registry.preferLinux("../missing"))
+        XCTAssertEqual(first.handle(["operation": "status"])["boundProject"] as? String, alpha.id)
+        first.shutdown()
+        machine = FakeMachine()
+        let second = try host()
+        defer { second.shutdown() }
+        try second.openWorkspaces()
+        XCTAssertEqual(second.registry.preferredLinux, beta.id)
+        XCTAssertEqual(second.handle(["operation": "status"])["boundProject"] as? String, beta.id)
+        XCTAssertNoThrow(try second.documents(for: alpha.id))
+        XCTAssertNoThrow(try second.documents(for: native.id))
+        try second.registry.preferLinux(nil)
+        XCTAssertNil(try ProjectRegistry(root: root).preferredLinux)
+    }
+
+    func testLaunchOpensNativeProjectsOnceWithoutWaitingForLinuxOrCompilingGit() throws {
+        let host = try AppHost(registry: ProjectRegistry(root: root), machine: machine, availability: .available,
+                               gitScripts: [("broken.js", "not () valid javascript")], pollInterval: 0.01)
+        defer { host.shutdown() }
+        try host.openWorkspaces()
+        try host.openWorkspaces()
+        let projects = try XCTUnwrap(host.handle(["operation": "projects"])["projects"] as? [[String: Any]])
+        XCTAssertEqual(projects.count, 1)
+        XCTAssertEqual(projects.first?["name"] as? String, "默认工作区")
+        XCTAssertEqual(projects.first?["pluginEnabled"] as? Bool, true)
+        XCTAssertEqual(projects.first?["open"] as? Bool, true)
+        let path = try XCTUnwrap(projects.first?["mount"] as? String)
+        let listing = host.handle(["operation": "fs", "method": "list", "args": ["path": path]])
+        XCTAssertNotNil(listing["value"] as? [[String: Any]])
+        let git = host.handle(["operation": "spawn", "args": ["tool": "git", "argv": ["git", "status"], "cwd": path]])
+        XCTAssertEqual((git["failure"] as? [String: Any])?["code"] as? String, "ENOEXEC")
+    }
+
+    func testFilesImportPreviewsOnlyBoundedPlainTextAndNeverOverwritesTheDestination() throws {
+        let host = try host()
+        let workspace = try host.documents(for: id(open(host, "import", plugin: false)))
+        let url = URL(fileURLWithPath: root).appendingPathComponent("试用.md")
+        let original = "import { read } from 'fs'\r\n// 你好\n"
+        try Data(original.utf8).write(to: url)
+        let preview = try ProjectDocuments.importText(from: url)
+        XCTAssertEqual(Data(preview.utf8), Data(original.utf8))
+        XCTAssertTrue(try workspace.list().isEmpty)
+        _ = try workspace.create(url.lastPathComponent, text: "existing")
+        XCTAssertThrowsError(try workspace.create(url.lastPathComponent, text: preview))
+        XCTAssertEqual(try workspace.read(url.lastPathComponent).text, "existing")
+        let link = url.deletingLastPathComponent().appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        XCTAssertThrowsError(try ProjectDocuments.importText(from: link))
+        for value in [Data([0]), Data([0xff]), Data(repeating: 65, count: ProjectDocuments.limit + 1)] {
+            try value.write(to: url)
+            XCTAssertThrowsError(try ProjectDocuments.importText(from: url))
+        }
+        try Data().write(to: url)
+        XCTAssertEqual(try ProjectDocuments.importText(from: url), "")
+        XCTAssertThrowsError(try ProjectDocuments.importText(from: url.deletingLastPathComponent()))
+    }
+
+    func testNativeEditorSharesVersionsWithOfficialToolsAndRestoresAfterRestart() throws {
+        let host = try host()
+        let opened = open(host, "测试文档", plugin: false)
+        let projectID = id(opened)
+        let files = try host.documents(for: projectID)
+        let original = try files.create("说明.md", text: "第一行\r\n第二行\n")
+        XCTAssertEqual(try files.list().map(\.name), ["说明.md"])
+        XCTAssertEqual(try files.read(original.path).text, "第一行\r\n第二行\n")
+        let updated = try files.save(original, text: "# 已保存 🐳\n")
+        let path = "/dsh/workspace/测试文档/说明.md"
+        let request: [String: Any] = ["operation": "fs", "method": "read", "args": ["path": path, "limit": 4096]]
+        let reply = try XCTUnwrap(host.handle(request)["value"] as? [String: Any])
+        XCTAssertEqual(reply["data"] as? String, Data(updated.text.utf8).base64EncodedString())
+        _ = host.handle(["operation": "fs", "method": "write",
+                         "args": ["path": path, "data": Data("来自工作台".utf8).base64EncodedString()]])
+        XCTAssertThrowsError(try files.save(updated, text: "过期内容")) { XCTAssertEqual(($0 as? AppError)?.code, "FS_STALE_VERSION") }
+        XCTAssertThrowsError(try files.create("说明.md", text: "已存在"))
+        let reopened = try self.host()
+        try reopened.openWorkspaces()
+        XCTAssertEqual(try reopened.documents(for: projectID).read("说明.md").text, "来自工作台")
+        XCTAssertEqual(machine.boots, 0)
+    }
+
+    func testNativeEditorRejectsNonTextShortcutsAndWritesAcrossProjects() throws {
+        let host = try host()
+        let id1 = id(open(host, "one", plugin: false))
+        let files = try host.documents(for: id1)
+        let other = try host.documents(for: id(open(host, "two", plugin: false)))
+        let file = try files.create("one.txt", text: "safe")
+        let project = try XCTUnwrap(host.registry.project(id1))
+        let root = URL(fileURLWithPath: host.registry.workspace(project))
+        try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("alias").path,
+                                                  withDestinationPath: "one.txt")
+        try Data([0, 1, 255]).write(to: root.appendingPathComponent("binary"))
+        XCTAssertEqual(try files.list().first { $0.name == "alias" }?.kind, .other)
+        XCTAssertThrowsError(try files.read("alias"))
+        XCTAssertThrowsError(try files.read("binary")) { XCTAssertEqual(($0 as? AppError)?.code, "TEXT_ONLY") }
+        XCTAssertThrowsError(try files.read("../one/one.txt"))
+        XCTAssertThrowsError(try files.create(".plan500-identity"))
+        XCTAssertThrowsError(try files.create("too-large", text: String(repeating: "a", count: ProjectDocuments.limit + 1)))
+        XCTAssertThrowsError(try other.save(file, text: "no"))
+        XCTAssertEqual(try files.read("one.txt").text, "safe")
+    }
+
     func testPluginPackagesAreStoredOnlyUnderTheirIntegrityAndPrunedToTheLock() throws {
         let host = try host()
         let tarball = Data("package bytes".utf8), other = Data("other bytes".utf8)
@@ -310,6 +420,26 @@ final class AppHostTests: XCTestCase {
         XCTAssertEqual(reset["closed"] as? Int, 2)
         XCTAssertEqual(reset["remaining"] as? [String], [])
         XCTAssertEqual(machine.terminals, [])
+    }
+
+    func testNativeCommandsRunOnceInTheirProjectAndShareCancellationWithTheWorker() throws {
+        let host = try host()
+        defer { host.shutdown() }
+        let first = id(open(host, "first", plugin: true))
+        let second = id(open(host, "second", plugin: true))
+        XCTAssertThrowsError(try host.command(in: second, text: "pwd")) {
+            XCTAssertEqual(($0 as? AppError)?.code, "LINUX_BOUND_TO_OTHER_PROJECT")
+        }
+        XCTAssertThrowsError(try host.command(in: first, text: "  \n "))
+        let command = try host.command(in: first, text: "printf '工作区'")
+        let result = command.run()
+        XCTAssertEqual(result.output, "ran printf '工作区'")
+        XCTAssertEqual(result.exitCode, 0)
+        XCTAssertEqual(command.run().refusal, "DUPLICATE_OPERATION")
+        let cancelled = try host.command(in: first, text: "never-dispatched")
+        cancelled.cancel()
+        XCTAssertTrue(cancelled.run().cancelled)
+        XCTAssertFalse(machine.executed.contains { ($0["argv"] as? [String])?.last == "never-dispatched" })
     }
 
     func testOnlyTheFirstPluginProjectBindsLinux() throws {

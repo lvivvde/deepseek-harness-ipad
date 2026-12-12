@@ -4,7 +4,7 @@
 // Usage: node runtime/app/prepare.mjs [--harness DIR] [--worker-dependencies DIR] [--out DIR]
 import {createRequire} from 'node:module';
 import {spawnSync} from 'node:child_process';
-import {cpSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs';
+import {cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join, relative, resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -103,6 +103,45 @@ export function patchTerminalClient(client) {
   return replaceOnce(client, 'xterm.dispose();', 'delete xterm.element.harnessTerminalInput;\n\t\t\t\t\txterm.dispose();', 'terminal dispose');
 }
 
+// Injected into the official editor's root listener. setDraft is the same synchronous Lexical
+// operation as a restored draft. No synthetic keyboard events, clipboard, send or DOM writes.
+export function acceptNativeDraft(runtime, root, text) {
+  const {editor} = runtime;
+  if (editor.getRootElement() !== root || !editor.isEditable()) return 'unavailable';
+  if (editor.isComposing()) return 'busy';
+  if (typeof text !== 'string' || !text || /[\uE100-\uE11D\uFFFC]/u.test(text)) return 'unsupported';
+  const current = runtime.projection.clipboardText;
+  if (current === text) return 'accepted';
+  if (current !== '') return 'occupied';
+  runtime.setDraft(text);
+  return runtime.projection.clipboardText === text ? 'accepted' : 'unconfirmed';
+}
+
+export function patchComposerClient(client) {
+  const anchor = 'const unregister = Eu(O$1(this.editor), this.editor.registerCommand(Mn$1,';
+  return replaceOnce(client, anchor,
+    'const unregister = Eu(O$1(this.editor), this.editor.registerRootListener((root, prev) => {\n'
+    + '\t\t\t\t\tif (prev) delete prev.harnessDraft;\n'
+    + '\t\t\t\t\tif (root) root.harnessDraft = text => (' + acceptNativeDraft.toString() + ')(this, root, text);\n'
+    + '\t\t\t\t}), this.editor.registerCommand(Mn$1,', 'native composer');
+}
+
+// Shiki's eager timer compiles three sample grammars even on an empty workspace. Keep
+// its existing lazy singleton and every real renderer, including dynamic language loads.
+export function patchFrontend(entry) {
+  entry = replaceOnce(entry, 'setTimeout(()=>{gr()},0).unref?.();', '', 'syntax warmup timer');
+  return replaceOnce(entry,
+    'for(const n of Gk)e.codeToTokens(n.code,{lang:n.lang,theme:"css-variables",tokenizeTimeLimit:0});',
+    '', 'syntax sample warmup');
+}
+
+// The release page needs the JavaScript, not a second tunnel request and an inlined
+// base64 copy of a development source map. Preserve the original script bytes.
+export function patchClient(client) {
+  return replaceOnce(client, 'const source = await localizeSourceMap(await response.text(), url, this.fetch);',
+    'const source = await response.blob();', 'bundle source map');
+}
+
 // The official frontend page; the connector runs first so the transport exists before the entry boots.
 export function candidateIndex(html) {
   if (html.includes('importmap')) throw new Error('Upstream anchor changed: index importmap');
@@ -135,6 +174,32 @@ function checkImageSeeds(packer) {
   if (!found) throw new Error('Upstream anchor changed: packer IMAGE_ENTRY_SEEDS');
 }
 
+// Never clear a caller's directory before verifying that it is our own previous, intact web root.
+export function checkWebOutput(out) {
+  const info = lstatSync(out, {throwIfNoEntry: false});
+  if (!info) return;
+  const refused = new Error('Use an empty directory or a generated web root');
+  if (!info.isDirectory()) throw refused;
+  if (!readdirSync(out).length) return;
+  const receipt = join(out, 'web-receipt.json');
+  if (!lstatSync(receipt, {throwIfNoEntry: false})?.isFile()) throw refused;
+  const expected = JSON.parse(readFileSync(receipt, 'utf8')).files;
+  if (!expected?.['worker.js'] || !expected?.['index.html']) throw refused;
+  const pending = new Set([...Object.keys(expected), 'web-receipt.json']);
+  function check(folder) {
+    for (const item of readdirSync(folder, {withFileTypes: true})) {
+      const file = join(folder, item.name);
+      const path = relative(out, file);
+      if (item.isDirectory() && [...pending].some(p => p.startsWith(path + '/'))) check(file);
+      else if (!item.isFile() || !pending.delete(path) || (file !== receipt && sha256(readFileSync(file)) !== expected[path])) {
+        throw refused;
+      }
+    }
+  }
+  check(out);
+  if (pending.size) throw refused;
+}
+
 function main() {
   const option = (name, fallback) => {
     const index = process.argv.indexOf(name);
@@ -143,22 +208,38 @@ function main() {
   const harness = option('--harness', join(repo, 'build/test-dependencies/harness'));
   const workerDependencies = option('--worker-dependencies', join(repo, 'build/worker-dependencies'));
   const out = option('--out', join(repo, 'build/app/Web'));
-  const scratch = join(dirname(out), 'scratch');
-  rmSync(scratch, {recursive: true, force: true});
-  rmSync(out, {recursive: true, force: true});
-  mkdirSync(scratch, {recursive: true});
-  mkdirSync(out, {recursive: true});
+  checkWebOutput(out);
+  mkdirSync(dirname(out), {recursive: true});
+  const scratch = mkdtempSync(join(dirname(out), '.harness-web-'));
+  try {
+    const next = join(scratch, 'Web');
+    mkdirSync(next);
+    const receipt = generate(harness, workerDependencies, scratch, next);
+    checkWebOutput(next);
+    checkWebOutput(out);
+    rmSync(out, {recursive: true, force: true});
+    renameSync(next, out);
+    console.log(JSON.stringify({out: relative(repo, out), files: Object.keys(receipt.files).length, packages: receipt.packages}));
+  } finally {
+    rmSync(scratch, {recursive: true, force: true});
+  }
+}
+
+function generate(harness, workerDependencies, scratch, out) {
 
   // The official config, composed by the official CLI in a scratch home: no user profile or credentials.
   const dumped = spawnSync('node', [join(harness, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), '--profile', 'web', '--dump-config'],
     {cwd: repo, env: {...process.env, DSH_HOME: join(scratch, 'dsh-home')}, timeout: 60000, encoding: 'utf8', maxBuffer: 64 << 20});
-  writeFileSync(join(dirname(out), 'config-private.log'), dumped.stderr ?? '');
+  writeFileSync(join(dirname(scratch), 'config-private.log'), dumped.stderr ?? '');
   if (dumped.status !== 0) throw new Error('official config dump failed');
   const config = dumped.stdout;
 
+  // The official packer derives sourceURL labels relative to resolveFrom. Put the untouched
+  // packages and every patched copy below the same logical root, independent of staging paths.
+  symlinkSync(join(harness, 'node_modules'), join(scratch, 'node_modules'));
   const workspaces = new Map();
-  for (const name of readdirSync(join(harness, 'node_modules/@deepseek-ai'))) {
-    const directory = join(harness, 'node_modules/@deepseek-ai', name);
+  for (const name of readdirSync(join(scratch, 'node_modules/@deepseek-ai'))) {
+    const directory = join(scratch, 'node_modules/@deepseek-ai', name);
     workspaces.set(JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')).name, directory);
   }
   // The Worker lowering cannot evaluate Zod's cyclic ESM tree; select its published CJS flavor.
@@ -185,7 +266,6 @@ function main() {
   }
   // Plugin metadata asks Cordis for Node's internal resolver, which the Worker has none of by design.
   // Its hoisted dependencies resolve upward from the scratch copy as they do from the harness tree.
-  symlinkSync(join(harness, 'node_modules'), join(scratch, 'node_modules'));
   const appBoot = join(scratch, 'dsh-app-boot');
   cpSync(join(harness, 'node_modules/@deepseek-ai/dsh-app-boot'), appBoot, {recursive: true});
   const appBootEntry = join(appBoot, 'lib/index.js');
@@ -198,9 +278,14 @@ function main() {
   const terminalEntry = join(terminal, 'lib/client.terminal.js');
   writeFileSync(terminalEntry, patchTerminalClient(readFileSync(terminalEntry, 'utf8')));
   workspaces.set('@deepseek-ai/dsh-client-ui-sidebar-terminal', terminal);
+  const conversation = join(scratch, 'dsh-client-ui-conversation');
+  cpSync(join(harness, 'node_modules/@deepseek-ai/dsh-client-ui-conversation'), conversation, {recursive: true});
+  const composerEntry = join(conversation, 'lib/client.js');
+  writeFileSync(composerEntry, patchComposerClient(readFileSync(composerEntry, 'utf8')));
+  workspaces.set('@deepseek-ai/dsh-client-ui-conversation', conversation);
   checkImageSeeds(join(workerDependencies, 'node_modules/@deepseek-ai/dsh-experimental-webworker-packer'));
   const {packVfsImage} = createRequire(join(workerDependencies, 'package.json'))('@deepseek-ai/dsh-experimental-webworker-packer');
-  const packed = packVfsImage({config, profile: 'web', workspaces, resolveFrom: harness,
+  const packed = packVfsImage({config, profile: 'web', workspaces, resolveFrom: scratch,
     entries: [...imageSeeds, ...lazyModules]});
   if (packed.missing.length) throw new Error('packer reports missing packages: ' + packed.missing.join(', '));
   for (const name of lazyModules) {
@@ -214,11 +299,16 @@ function main() {
   writeFileSync(join(out, 'worker.js'), patchWorker(readFileSync(join(runtime, 'worker.js'), 'utf8'),
     [loweringSource(workerDependencies, runtime),
       ...['worker-bridge.js', 'worker-pnpm.js', 'session-recovery.js'].map(name => readFileSync(join(source, name), 'utf8'))].join('\n')));
-  cpSync(join(runtime, 'client.js'), join(out, 'client.js'));
+  writeFileSync(join(out, 'client.js'), patchClient(readFileSync(join(runtime, 'client.js'), 'utf8')));
   cpSync(join(workerDependencies, 'node_modules/@deepseek-ai/dsh-client-web/lib/apply-injections.js'), join(out, 'apply-injections.js'));
   cpSync(join(source, 'connector.js'), join(out, 'connector.js'));
   const dist = join(harness, 'node_modules/@deepseek-ai/dsh-web-frontend/dist');
   for (const name of readdirSync(dist)) if (name !== 'index.html') cpSync(join(dist, name), join(out, name), {recursive: true});
+  const assets = join(out, 'assets');
+  const entries = readdirSync(assets).filter(name => /^index-[\w-]+\.js$/.test(name));
+  if (entries.length !== 1) throw new Error('Upstream anchor changed: frontend entry');
+  const entry = join(assets, entries[0]);
+  writeFileSync(entry, patchFrontend(readFileSync(entry, 'utf8')));
   writeFileSync(join(out, 'index.html'), candidateIndex(readFileSync(join(dist, 'index.html'), 'utf8')));
   // Native git runs in the App's JavaScriptCore, not in the Worker; the App loads these from the bundle.
   const git = join(repo, 'runtime/native-git');
@@ -231,7 +321,8 @@ function main() {
     configSha256: sha256(config), harnessLockSha256: sha256(readFileSync(join(harness, 'package-lock.json'))),
     contract: packed.contract, packages: packed.packages.size,
     // Every change to the official code, listed (distribution-components.md section 3).
-    adaptations: ['fixed-zod-CJS-export-selection', 'WebKit-intrinsic-constructor-comparison', 'WebKit-disposal-symbols',
+    adaptations: ['relative-module-debugger-names', 'lazy-syntax-highlighting', 'release-script-blobs', 'native-composer-draft',
+      'fixed-zod-CJS-export-selection', 'WebKit-intrinsic-constructor-comparison', 'WebKit-disposal-symbols',
       'worker-hook-restore', 'worker-hook-install', 'worker-hook-fs-promises-route', 'fs-promises-copyFile',
       'candidate-frames-filter', 'vfs-image-lazy-xterm-entries', 'index-importmap-and-connector', 'candidate-bridge',
       'session-recovery', 'profile-package-json-kept', 'native-pnpm-for-plugins', 'execa-over-worker-spawn', 'events-once', 'home-module-resolution', 'plugin-metadata-resolver', 'plugin-module-lowering', 'plugin-install-anchor', 'plugin-builtin-check', 'terminal-key-row-input'],
@@ -239,7 +330,7 @@ function main() {
     files: Object.fromEntries(files(out).map(path => [path, sha256(readFileSync(join(out, path)))])),
   };
   writeFileSync(join(out, 'web-receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
-  console.log(JSON.stringify({out: relative(repo, out), files: Object.keys(receipt.files).length, packages: receipt.packages}));
+  return receipt;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main();

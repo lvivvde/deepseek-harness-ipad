@@ -12,7 +12,7 @@ public final class EmbeddedMachine: GuestMachine, @unchecked Sendable {
     public typealias Engine = ([String]) -> Int32
 
     public struct Configuration {
-        /// `Image`, `initramfs.gz` and `system.raw`.
+        /// Kernel, prepared initramfs and read-only system disk.
         public let inputs: String
         /// QEMU's data directory (`-L`).
         public let firmware: String
@@ -45,11 +45,14 @@ public final class EmbeddedMachine: GuestMachine, @unchecked Sendable {
 
     public var exited: Bool { lock.lock(); defer { lock.unlock() }; return ended }
 
+    public func discardBootArchive() { GuestBootArchive.discard(configuration.logs) }
+
     public func boot(workspace: String) throws {
         lock.lock(); defer { lock.unlock() }
         guard !started else { throw AppError("VM_ALREADY_STARTED") }
         try FileManager.default.createDirectory(atPath: configuration.logs, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
+        let initrd = try GuestBootArchive.prepare(inputs: configuration.inputs, directory: configuration.logs, token: configuration.token)
         guard let serial = Self.socketPair() else { throw AppError("VM_START_FAILED") }
         guard let qmp = Self.socketPair() else {
             close(serial.0); close(serial.1)
@@ -61,7 +64,7 @@ public final class EmbeddedMachine: GuestMachine, @unchecked Sendable {
         Self.drain(serial.0, to: configuration.logs + "/serial-private.log", drains)
         Self.drain(qmp.0, to: configuration.logs + "/qmp-private.log", drains)
         let arguments = ["qemu-aarch64-softmmu", "-L", configuration.firmware]
-            + GuestArguments.machine(inputs: configuration.inputs, workspace: workspace, port: port, preview: previewPort ?? 0,
+            + GuestArguments.machine(inputs: configuration.inputs, initrd: initrd, workspace: workspace, port: port, preview: previewPort ?? 0,
                                      serial: "socket,id=serial,fd=\(serial.1)")
             + ["-chardev", "socket,id=qmp,fd=\(qmp.1)", "-mon", "chardev=qmp,mode=control"]
         let thread = Thread { [self] in

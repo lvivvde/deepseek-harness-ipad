@@ -2,6 +2,8 @@
 
 > 2026-10-21 用户确认：bundle ID 保留 `org.lvivvde.harness.candidate`，这次只做第 1 步。第 1 步在分支 `feat/single-app` 实现。目标：只留一个 App，也就是现在的 Harness Candidate；旧的正式 App 和研究原型退役。旧 App 里的数据不需要保留（用户 2026-10-21 确认）。
 
+> 2026-12-13 更新。两个步骤都已实现。1.1.0 使用 512 MiB 系统盘，不再打包 `/opt/harness`。参见[当前构建](../../runtime/README.md)和[验证结果](../validation/native-startup-ipa.md)。以下保留最初提案。
+
 ## 现状
 
 | 部分 | 位置 | 去留 |

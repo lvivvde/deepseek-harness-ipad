@@ -1,9 +1,11 @@
 """App build guards: only verified guest inputs and the prepared web root go into the bundle."""
 import importlib.util
 import json
+import gzip
 from pathlib import Path
 import plistlib
 import tempfile
+import zipfile
 import unittest
 
 spec = importlib.util.spec_from_file_location('app_build', Path(__file__).with_name('build.py'))
@@ -23,7 +25,7 @@ class Guards(unittest.TestCase):
             self.manifest['files'][name] = build.digest(self.inputs / name)
         for name in ('init.sh', 'agent.cjs'):
             self.manifest['leaseSourceSha256'][name] = build.digest(build.LEASE / name)
-        (self.inputs / 'token-private').write_text('synthetic-token-for-testing')
+        self.stage_guest()
         self.save()
         self.web = root / 'web'; self.web.mkdir()
         files = {}
@@ -31,6 +33,18 @@ class Guards(unittest.TestCase):
             (self.web / name).write_text('synthetic ' + name)
             files[name] = build.digest(self.web / name)
         (self.web / 'web-receipt.json').write_text(json.dumps({'files': files}))
+
+    def stage_guest(self, *, extra=None):
+        spec = importlib.util.spec_from_file_location("guest", build.REPO / "runtime/build-runtime.py")
+        guest = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guest)
+        entries = {"init": (0o100755, (build.LEASE / 'init.sh').read_bytes()),
+                   "probe-agent.cjs": (0o100644, (build.LEASE / 'agent.cjs').read_bytes())}
+        entries.update(extra or {})
+        target = self.inputs / 'initramfs.gz'
+        target.write_bytes(guest.make_cpio(entries))
+        self.manifest['files'][target.name] = build.digest(target)
+        self.save()
 
     def save(self):
         (self.inputs / 'inputs.json').write_text(json.dumps(self.manifest))
@@ -54,9 +68,33 @@ class Guards(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'GUEST_SOURCE_CHANGED'):
             build.validate_inputs(self.inputs)
 
-    def testMalformedTokenIsRefused(self):
-        (self.inputs / 'token-private').write_text('short')
-        with self.assertRaisesRegex(ValueError, 'TOKEN_FORMAT_REFUSED'):
+    def testGuestCannotShipStaticBootCredentials(self):
+        path = self.inputs / 'token-private'
+        path.write_text('synthetic-token-for-testing')
+        with self.assertRaisesRegex(ValueError, 'STATIC_TOKEN_REFUSED'):
+            build.validate_inputs(self.inputs)
+        path.unlink()
+        self.stage_guest(extra={'probe-token': (0o100600, b'synthetic')})
+        with self.assertRaisesRegex(ValueError, 'STATIC_TOKEN_REFUSED'):
+            build.validate_inputs(self.inputs)
+
+    def testGuestChecksActualAgentBytesNotJustReceipt(self):
+        self.stage_guest(extra={'probe-agent.cjs': (0o100755, b'old agent')})
+        with self.assertRaisesRegex(ValueError, 'GUEST_SOURCE_CHANGED'):
+            build.validate_inputs(self.inputs)
+
+    def testPackagedLinuxUsesOnlyTheValidatedCpioWithoutGuestDecompression(self):
+        self.assertEqual(build.validate_initramfs(self.inputs / 'initramfs.gz'),
+                         gzip.decompress((self.inputs / 'initramfs.gz').read_bytes()))
+        self.assertIn('initramfs.cpio', build.EMBED)
+        self.assertNotIn('initramfs.gz', build.EMBED)
+
+    def testGuestForbidsSecondUnreviewedInitramfs(self):
+        image = self.inputs / 'initramfs.gz'
+        image.write_bytes(image.read_bytes() + gzip.compress(b"another segment"))
+        self.manifest['files'][image.name] = build.digest(image)
+        self.save()
+        with self.assertRaisesRegex(ValueError, 'INITRAMFS_REFUSED'):
             build.validate_inputs(self.inputs)
 
     def testChangedWebFileIsRefused(self):
@@ -70,6 +108,16 @@ class Guards(unittest.TestCase):
         (self.web / 'web-receipt.json').write_text(json.dumps(receipt))
         with self.assertRaisesRegex(ValueError, 'WEB_SET_REFUSED'):
             build.validate_web(self.web)
+
+    def testOutputCannotRemoveBuildRootOrInputs(self):
+        root = build.REPO / 'build'
+        with self.assertRaisesRegex(ValueError, 'OUTPUT_MUST_BE_IN_IGNORED_BUILD'):
+            build.check_output(root)
+        with self.assertRaisesRegex(ValueError, 'OUTPUT_OVERLAPS_INPUT'):
+            build.check_output(root / 'test', [root / 'test' / 'web'])
+        with self.assertRaisesRegex(ValueError, 'OUTPUT_OVERLAPS_INPUT'):
+            build.check_output(root / 'test' / 'web' / 'generated', [root / 'test' / 'web'])
+        build.check_output(root / 'test' / 'generated', [root / 'test' / 'web', None])
 
     def testOutputOutsideIgnoredBuildIsRefused(self):
         with self.assertRaisesRegex(ValueError, 'OUTPUT_MUST_BE_IN_IGNORED_BUILD'):
@@ -131,6 +179,61 @@ class Guards(unittest.TestCase):
         (executor / 'Frameworks/slirp.0.framework/slirp.0').write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, 'EXECUTOR_HASH_MISMATCH'):
             build.validate_executor(executor)
+
+    def testNoticeManifestCannotOmitAlterOrAddMaterial(self):
+        notices = Path(self.temporary.name) / 'Notices'
+        notices.mkdir()
+        license_file = notices / '001.txt'
+        license_file.write_text('An upstream license')
+        record = dict(title='Upstream', group='App', file='001.txt', sha256=build.digest(license_file))
+        index = notices / 'index.json'
+        index.write_text(json.dumps([record]))
+        self.assertEqual(build.validate_notices(notices), build.digest(index))
+        license_file.write_text('changed')
+        with self.assertRaisesRegex(ValueError, 'NOTICES_REFUSED'):
+            build.validate_notices(notices)
+        index.write_text('[]')
+        with self.assertRaisesRegex(ValueError, 'NOTICES_REFUSED'):
+            build.validate_notices(notices)
+
+    def testIPadIconCatalogIsCompiledIntoTheApp(self):
+        xcode = build.project(Path(self.temporary.name) / 'out', 'iphoneos')
+        objects = plistlib.loads((xcode / 'project.pbxproj').read_bytes())['objects'].values()
+        settings = next(o['buildSettings'] for o in objects if o['isa'] == 'XCBuildConfiguration')
+        self.assertEqual(settings['ASSETCATALOG_COMPILER_APPICON_NAME'], 'AppIcon')
+        self.assertTrue(any(o['isa'] == 'PBXResourcesBuildPhase' and o['files'] for o in objects))
+        icons = json.loads((xcode.parent / 'Assets.xcassets/AppIcon.appiconset/Contents.json').read_text())
+        self.assertIn('1024x1024', {i['size'] for i in icons['images']})
+
+    def testPublicIPAKeepsPayloadExecutablesAndEmptyFirmwareFolderOnly(self):
+        root = Path(self.temporary.name)
+        app = root / (build.NAME + '.app')
+        (app / 'qemu').mkdir(parents=True)
+        binary = app / build.NAME
+        binary.write_bytes(b'synthetic')
+        binary.chmod(0o755)
+        out = root / 'unsigned.ipa'
+        build.package_unsigned(app, out)
+        with zipfile.ZipFile(out) as archive:
+            base = 'Payload/DeepSeekHarness.app/'
+            self.assertIn(base + 'qemu/', archive.namelist())
+            self.assertTrue(archive.getinfo(base + build.NAME).external_attr >> 16 & 0o111)
+            self.assertTrue(all(n.startswith(base) for n in archive.namelist()))
+
+    def testPublicPackageRejectsProvisioningSignaturesHiddenFilesAndLinks(self):
+        root = Path(self.temporary.name)
+        app = root / (build.NAME + '.app')
+        app.mkdir()
+        for name in ('embedded.mobileprovision', '_CodeSignature', '.DS_Store', 'token-private', 'user.raw', 'identity.p12'):
+            path = app / name
+            path.touch()
+            with self.assertRaisesRegex(ValueError, 'PUBLIC_PAYLOAD_REFUSED'):
+                build.package_unsigned(app, root / 'refused.ipa')
+            path.unlink()
+        (app / 'external').symlink_to(self.web)
+        with self.assertRaisesRegex(ValueError, 'PUBLIC_PAYLOAD_REFUSED'):
+            build.package_unsigned(app, root / 'refused.ipa')
+        self.assertFalse((root / 'refused.ipa').exists())
 
     def testSigningSettingsAreLimitedToTheTeamProfileAndBundleId(self):
         path = Path(self.temporary.name) / 'signing.json'

@@ -1,0 +1,22 @@
+{
+  "xml-naming": {
+    "url": "https://raw.githubusercontent.com/NaturalIntelligence/xml-naming/f3674acb96c0fe8b624ba898283df8ea5c200cde/LICENSE",
+    "sha256": "8e75fc0e776c62ccadb8178ece8d3daa9ba7601fb0a49b2dfb0ea9a7a5c0aa07"
+  },
+  "yarn": {
+    "url": "https://raw.githubusercontent.com/yarnpkg/berry/7309bb2aefa771b33b408ce18f44e0da8e5e14e6/LICENSE.md",
+    "sha256": "238d933f5c226cc197bd1dae2ad0c468e157b4cba8ed844f81549ba6db777dc4"
+  },
+  "entities": {
+    "url": "https://raw.githubusercontent.com/nodable/val-parsers/b89ecb0d419969e2989b74c5304bc9b66931727e/LICENSE",
+    "sha256": "750cb3fb6362804957ef52caaf9b5c824015be44d494637330d7cd8834d31d40"
+  },
+  "saxes": {
+    "url": "https://raw.githubusercontent.com/lddubeau/saxes/4968bd09b5fd0270a989c69913614b0e640dae1b/LICENSE",
+    "sha256": "0fac2374380621b22e6b50451057721a9c52935b02d16d106a9f04897f061d0e"
+  },
+  "fortune-sheet": {
+    "url": "https://raw.githubusercontent.com/ruilisi/fortune-sheet/94346608877db4747406707a177c4b8f3bacdbf9/LICENSE",
+    "sha256": "5fec1b755e7753254cb63ca9400ef0159ebf6bcf05357b72f3e42e0c462a29f9"
+  }
+}

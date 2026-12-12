@@ -6,7 +6,7 @@ import Network
 /// root, and the server routes the official page asks for but the App does not have, answer 404.
 final class AssetServer {
     let root: URL
-    private let queue = DispatchQueue(label: "app.assets")
+    private let queue = DispatchQueue(label: "app.assets", qos: .userInitiated)
     private var listener: NWListener?
 
     init(root: URL) { self.root = root.resolvingSymlinksInPath() }
@@ -64,16 +64,20 @@ final class AssetServer {
                 return
             }
             let line = String(decoding: request[..<end.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")[0].split(separator: " ")
-            let response: Data
-            if line.count == 3, line[0] == "GET", let url = file(for: line[1]), let bytes = try? Data(contentsOf: url) {
+            if line.count == 3, line[0] == "GET", let url = file(for: line[1]),
+               let bytes = try? Data(contentsOf: url, options: .mappedIfSafe) {
                 let type = Self.types[url.pathExtension.lowercased()] ?? "application/octet-stream"
-                var head = Data("HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n".utf8)
-                head.append(bytes)
-                response = head
+                let head = Data("HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\nCache-Control: private, max-age=31536000, immutable\r\n\r\n".utf8)
+                // The nonpersistent store belongs to this immutable bundle. Avoid copying the
+                // whole VFS image to append it to a tiny header.
+                connection.batch {
+                    connection.send(content: head, isComplete: false, completion: .idempotent)
+                    connection.send(content: bytes, completion: .contentProcessed { _ in connection.cancel() })
+                }
             } else {
-                response = Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n".utf8)
+                let response = Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n".utf8)
+                connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
             }
-            connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
         }
     }
 

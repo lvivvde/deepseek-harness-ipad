@@ -8,7 +8,7 @@ import HarnessHost
 public final class QemuMachine: GuestMachine, @unchecked Sendable {
     public struct Configuration {
         public let executable: String
-        /// `Image`, `initramfs.gz` and `system.raw`.
+        /// Kernel, prepared initramfs and read-only system disk.
         public let inputs: String
         public let token: String
         public let logs: String
@@ -35,15 +35,18 @@ public final class QemuMachine: GuestMachine, @unchecked Sendable {
 
     public var exited: Bool { lock.lock(); defer { lock.unlock() }; return ended }
 
+    public func discardBootArchive() { GuestBootArchive.discard(configuration.logs) }
+
     public func boot(workspace: String) throws {
         lock.lock(); defer { lock.unlock() }
         guard process == nil, !ended else { throw AppError("VM_ALREADY_STARTED") }
         try FileManager.default.createDirectory(atPath: configuration.logs, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
+        let initrd = try GuestBootArchive.prepare(inputs: configuration.inputs, directory: configuration.logs, token: configuration.token)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: configuration.executable)
         process.arguments = GuestArguments.machine(
-            inputs: configuration.inputs, workspace: workspace, port: port, preview: previewPort ?? 0,
+            inputs: configuration.inputs, initrd: initrd, workspace: workspace, port: port, preview: previewPort ?? 0,
             serial: "file,id=serial,path=" + GuestArguments.option(configuration.logs + "/serial-private.log"))
         let log = configuration.logs + "/qemu-private.log"
         FileManager.default.createFile(atPath: log, contents: nil, attributes: [.posixPermissions: 0o600])

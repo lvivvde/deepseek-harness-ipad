@@ -3,17 +3,15 @@
 
 The guest boots the same kernel and read-only `system.raw`; its initramfs is the system build's
 BusyBox initramfs plus the 9P, overlay and virtio modules from the pinned modloop, with
-`guest-agent/init.sh` as `/init`, `guest-agent/agent.cjs`, and a random token per build.
+`guest-agent/init.sh` as `/init`, `guest-agent/agent.cjs`, and no embedded credentials.
 Usage: python3 runtime/prepare-guest.py --runtime DIR --modloop FILE --out DIR
-Writes Image, system.raw, initramfs.gz, inputs.json and the 0600 `token-private` that
-`make app` / `make ipad` check. Never print or commit the token.
+Writes Image, system.raw, initramfs.gz and inputs.json. The App supplies a private cpio member on boot.
 """
 import argparse
 import gzip
 import hashlib
 import json
 from pathlib import Path
-import secrets
 import shutil
 import subprocess
 import sys
@@ -66,13 +64,12 @@ def initramfs(runtime, modloop, work):
     shutil.copyfile(tree / 'modules.dep', target / 'modules.dep')
     shutil.copyfile(AGENT / 'init.sh', init / 'init'); (init / 'init').chmod(0o755)
     shutil.copyfile(AGENT / 'agent.cjs', init / 'probe-agent.cjs')
-    token = secrets.token_hex(24)
-    (init / 'probe-token').write_text(token)
+    if (init / 'probe-token').exists(): raise SystemExit('STATIC_TOKEN_REFUSED')
     names = '\n'.join(str(p.relative_to(init)) for p in sorted(init.rglob('*'))) + '\n'
-    packed = subprocess.run(['cpio', '-o', '-H', 'newc', '--quiet'], input=names.encode(),
+    packed = subprocess.run(['cpio', '-o', '-H', 'newc', '--quiet', '--reproducible', '--owner=0:0'], input=names.encode(),
                             stdout=subprocess.PIPE, cwd=init, check=True).stdout
     image = work / 'initramfs.gz'; image.write_bytes(gzip.compress(packed, mtime=0))
-    return token, {'kernel': release, 'runtimeFiles': receipt['files'], 'modloopSha256': item['sha256'],
+    return {'kernel': release, 'runtimeFiles': receipt['files'], 'modloopSha256': item['sha256'],
                    'addedModules': sorted(selected), 'probeInitramfsSha256': digest(image)}
 
 
@@ -84,11 +81,10 @@ def main():
     args = parser.parse_args()
     output = args.out; output.mkdir(parents=True)
     work = output / 'work'; work.mkdir()
-    token, inputs = initramfs(args.runtime, args.modloop, work)
+    inputs = initramfs(args.runtime, args.modloop, work)
     shutil.copyfile(work / 'initramfs.gz', output / 'initramfs.gz')
     for name in ['Image', 'system.raw']: shutil.copyfile(args.runtime / name, output / name)
     shutil.rmtree(work)
-    (output / 'token-private').write_text(token); (output / 'token-private').chmod(0o600)
     manifest = {'inputs': inputs, 'files': {name: digest(output / name) for name in FILES},
                 'leaseSourceSha256': {name: digest(AGENT / name) for name in ['init.sh', 'agent.cjs']}}
     (output / 'inputs.json').write_text(json.dumps(manifest, indent=2) + '\n')

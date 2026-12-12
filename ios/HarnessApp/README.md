@@ -2,11 +2,13 @@
 
 Swift 包 `DeepSeekHarness` 和 App 外壳。架构见 [ADR 0003](../../docs/adr/0003-native-worker-with-project-linux.md)：官方 Harness 的实验 Web Worker 在 WKWebView 里运行，Swift 是项目文件、只读 Git 和模型请求的唯一权威，Linux 是项目级插件。
 
+[下载预发布 IPA](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1)。已有未签名 IPA 时，可直接用[本地自签步骤](../../runtime/release/README.md#签名和安装)生成自己设备的安装包。
+
 ## 结构
 
 | 位置 | 内容 |
 | --- | --- |
-| `App/Sources` | SwiftUI 界面、WKWebView 宿主（`WebHost`）、回环资源服务（`AssetServer`）、终端辅助键排（`TerminalKeyRow`） |
+| `App/Sources` | 原生草稿、文件浏览与编辑、命令面板、启动测量、开源许可、WKWebView 宿主（`WebHost`）、回环资源服务（`AssetServer`）、终端辅助键排（`TerminalKeyRow`） |
 | `Sources/Core`（`HarnessCore`） | 原生权威 `AppHost`、项目登记、VM 接口（iPad 上是进程内 `EmbeddedMachine`，macOS 上是 Homebrew QEMU 子进程 `QemuMachine`）、插件存储 `PackageStore`、内置验收探针 |
 | `Sources/Host`（`HarnessHost`） | 项目网关、Linux 启动与就绪证明、Linux 执行与写租约结算 |
 | `Sources/Workspace`（`NativeWorkspace`） | 原生工作区的耐久存储 |
@@ -28,7 +30,7 @@ make ipad    # iPad，未签名，输出 build/app/ipad/
 make test
 ```
 
-macOS 版用本机的 `/opt/homebrew/bin/qemu-system-aarch64` 跑 Linux，不随包分发。iPad 版约 1.1 GB，其中 Linux 输入约 1.0 GB。
+macOS 版用本机的 `/opt/homebrew/bin/qemu-system-aarch64` 跑 Linux，不随包分发。1.1.0 的 iPad 未签名 IPA 约 185 MiB，包内文件展开约 633 MiB，其中只读系统盘 512 MiB。`make ipad` 仅编译 App。完整 IPA 需要另传 [打包选项](../../runtime/release/README.md)。
 
 ## 签名并安装到 iPad
 
@@ -49,14 +51,18 @@ xcrun devicectl device install app --device <设备> build/app/ipad-signed/deriv
 
 签名的 iPad 构建还会写出 `build/app/ipad-signed/DeepSeekHarness.ipa`，只给自己装（比如用 Xcode 的 Devices 窗口拖进去），不要公开发布。
 
-新 bundle ID 第一次用命令行签名会报 "No Accounts"：先用 Xcode 打开生成的 `build/app/ipad-signed/project/DeepSeekHarness.xcodeproj`，选上团队运行一次，生成描述文件，之后命令行就能复用。构建收据在输出目录的 `build-safe.json`。
+若遇到 "No Accounts"，先用 Xcode 打开生成的 `build/app/ipad-signed/project/DeepSeekHarness.xcodeproj`，选上团队运行一次，生成描述文件，之后命令行就能复用。构建收据在输出目录的 `build-safe.json`。
 
 ## 使用
 
-- 整个窗口就是官方 Harness 界面：左侧栏有新会话、插件和工作区列表，下方输入框选模型和工作区内修改；终端、文件面板和插件管理也都在里面。
+- 启动先显示 iPad 原生输入框。正在编辑或存在本地草稿时保持原生页面。可在「运行状态」选择启动时始终停留在草稿页。放入会话时只写入空白且可编辑的官方输入框，用户确认后自行发送。本地保留最近一次已放入的文本，可点「本地草稿」恢复或删除。
+- 方框铅笔、文件夹、终端、运行状态四个按钮对应 ⌘⇧E、⌘O、⌘⇧K、⌘⇧I。可在当前项目或其他工作区操作普通 UTF-8 文件（最大 512 KiB）。可经「文件」导入或导出副本。保存按版本核对，外部已更改时可另存。
+- 原生「运行命令」指明实际绑定工作区，支持最长 120 秒的单条命令和取消。在「运行状态 → Linux → 下次启动」选择另一个工作区后，当前命令不会被重定向。下次完整重启时生效。
+
+- 打开工作台后是官方 Harness 界面，左侧栏有新会话、插件和工作区列表，下方输入框选模型和工作区内修改；终端、文件面板和插件管理也都在里面。
 - 第一次启动自动建好“默认工作区”（启用 Linux 插件）。在工作区选择器里点“新建文件夹”再打开，就是一个新项目。
 - API Key 在官方的首次提示或“设置 → 模型”里输入。Key 只交给 Swift、只留在内存，App 重启后重新输入。
-- 右下角的小圆按钮（macOS 也可以用菜单“运行状态…”，⌘⇧I）打开运行状态：会话保存、Linux 状态、开发服务器预览和每个项目的能力声明。需要处理时按钮变成橙色警示。
+- 右下角的运行状态按钮（macOS 也可以用菜单“运行状态…”，⌘⇧I）打开运行状态：会话保存、Linux 状态、开发服务器预览和每个项目的能力声明。需要处理时按钮变成橙色警示。
 - 数据在 App 自己的 Application Support 下；`HARNESS_CANDIDATE_ROOT` 启动环境变量可以把数据根指到别处（只用于验证）。
 
 已验证和未验证的项目见 [开发交接](../../docs/agents/handoff.md)。

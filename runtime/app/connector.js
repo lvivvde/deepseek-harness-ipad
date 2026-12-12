@@ -6,6 +6,34 @@ import {connectWorkerHost} from './client.js';
 
 const worker = new Worker('./worker.js', {type: 'module'});
 const handlers = window.webkit.messageHandlers;
+// A read-only placeholder appears before the real editor during cold startup.
+const composer = '[data-composer-input][contenteditable="true"][data-lexical-editor="true"]';
+window.candidateWriteDraft = text => {
+  const root = document.querySelector(composer);
+  // A first-run dialog temporarily sets inert on the whole page. Keep that dialog intact.
+  // The session's editor still validates its own editability and existing draft.
+  if (typeof root?.harnessDraft !== 'function') return 'unavailable';
+  return root.harnessDraft(text);
+};
+// The installed event only covers the Worker. Wait for a real conversation surface and
+// a paint opportunity before switching away from the native launch view.
+function watchComposer() {
+  let scheduled = false;
+  const observer = new MutationObserver(check);
+  function check() {
+    if (scheduled || !document.querySelector(composer)) return;
+    scheduled = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!document.querySelector(composer)) { scheduled = false; return; }
+      observer.disconnect();
+      handlers.log.postMessage({event: 'workbench-ready'});
+    }));
+  }
+  observer.observe(document, {
+    childList: true, subtree: true, attributes: true, attributeFilter: ['contenteditable', 'data-lexical-editor'],
+  });
+  check();
+}
 worker.addEventListener('message', event => {
   const data = event.data;
   if (data?.t === 'candidate-native') {
@@ -18,6 +46,7 @@ worker.addEventListener('message', event => {
     event.stopImmediatePropagation();
     const {t, ...entry} = data;
     handlers.log.postMessage(entry);
+    if (entry.event === 'installed') watchComposer();
   }
 });
 worker.addEventListener('error', event => handlers.log.postMessage({event: 'worker-error', message: String(event.message)}));

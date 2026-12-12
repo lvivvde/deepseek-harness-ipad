@@ -1,0 +1,52 @@
+[
+  {
+    "file": "pkg-config-0.29.2.tar.gz",
+    "url": "https://pkgconfig.freedesktop.org/releases/pkg-config-0.29.2.tar.gz",
+    "sha256": "6fc69c01688c9458a57eb9a1664c9aba372ccda420a02bf4429fe610e7e7d591"
+  },
+  {
+    "file": "libffi-3.5.0.tar.gz",
+    "url": "https://github.com/libffi/libffi/releases/download/v3.5.0/libffi-3.5.0.tar.gz",
+    "sha256": "8c72678628a5dd8782f08ad421d5a441e42c1c5c1b33e0bc211cbfcf1f3b3978"
+  },
+  {
+    "file": "glib-2.83.0.tar.xz",
+    "url": "https://download.gnome.org/sources/glib/2.83/glib-2.83.0.tar.xz",
+    "sha256": "a07d9e1a57a4279c5ece71c26dc44eea12bd518ea9ff695d53e722997032b614"
+  },
+  {
+    "file": "libslirp-v4.9.1.tar.gz",
+    "url": "https://github.com/utmapp/libslirp/releases/download/v4.9.1-release-mirror/libslirp-v4.9.1.tar.gz",
+    "sha256": "3970542143b7c11e6a09a4d2b50f30a133473c41f15ed0bdcc3b7a1c450d9a5c"
+  },
+  {
+    "file": "pcre2-10.44.tar.bz2",
+    "url": "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.bz2",
+    "sha256": "d34f02e113cf7193a1ebf2770d3ac527088d485d4e047ed10e5d217c6ef5de96"
+  },
+  {
+    "file": "pcre2_10.44-2_patch.zip",
+    "url": "https://github.com/mesonbuild/wrapdb/releases/download/pcre2_10.44-2/pcre2_10.44-2_patch.zip",
+    "sha256": "4336d422ee9043847e5e10dbbbd01940d4c9e5027f31ccdc33a7898a1ca94009"
+  },
+  {
+    "file": "proxy-libintl.tar.gz",
+    "url": "https://codeload.github.com/frida/proxy-libintl/tar.gz/33934de09af6a6627eb44e310a8079df009abdbb",
+    "sha256": "4ab5af85ec6124cb526a15c58bbc0877d241807e30855779808dbf9292d861aa"
+  },
+  {
+    "file": "dtc.tar.gz",
+    "url": "https://codeload.github.com/qemu/dtc/tar.gz/b6910bec11614980a21e46fbccc35934b671bd81",
+    "sha256": "e115f987eec23a1ba25150a46ced1675de3716072d3b4905afb3a9cda0f007c7"
+  },
+  {
+    "file": "libucontext.tar.gz",
+    "url": "https://codeload.github.com/utmapp/libucontext/tar.gz/9b1d8f01a6e99166f9808c79966abe10786de8b6",
+    "sha256": "a327029576aeb88f74595b9a5c4f9639884eb7b197d7f3ca3c7d393c1b0a085f"
+  },
+  {
+    "file": "qemu-10.0.12-utm.tar.xz",
+    "url": "https://github.com/utmapp/qemu/releases/download/v10.0.12-utm/qemu-10.0.12-utm.tar.xz",
+    "sha256": "7c9605290b34152debb842e965a55d2e4fbba4793e536ab677b4027e5dc0ba1a"
+  }
+]

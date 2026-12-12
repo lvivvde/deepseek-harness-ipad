@@ -10,7 +10,7 @@ import Foundation
 /// Each phase writes `<root>/probe/gate1-<phase>.json` with fixed fields only, and `passed` when every
 /// condition of that phase held; `check` also compares the drafts with the ones `hold` recorded.
 public enum Gate1Probe {
-    public enum Phase: String { case hold, check }
+    public enum Phase: String, Sendable { case hold, check }
 
     public struct Timing {
         public var ready: TimeInterval = 900

@@ -1,4 +1,21 @@
-# 分发组件清单（给 #14 的材料）
+# 分发组件清单
+
+## 1.1.0 Beta 1（2026-12-13）
+
+[发布文件](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1)包含未签名 IPA、项目源码、四份上游源码 tar、逐文件来源与摘要、重建说明、声明全文和 SHA-256。可按[安装和重建指南](../../runtime/release/README.md)自行修改、替换库和重新签名。下文旧表作为历史记录保留。
+
+| 层 | 本版实际分发内容 | 核查 |
+| --- | --- | --- |
+| 原生 | 自有 Swift、SwiftUI 和 UIKit 代码，采用 MIT。移植的 Git 脚本保留 GPLv2、LibXDiff 保留 LGPL-2.1-or-later。`native-git-objects.js` 是项目自有的对象格式实现 | 项目归档保留脚本与文件头。另附 Git 2.54.0 源码 |
+| 工作台 | [上游 Harness](https://github.com/deepseek-ai/deepseek-harness/tree/639ed015397290b3745d163aafe02ffee4aa3f84) 0.2.0-rc.2，官方 MIT。实际 VFS 为 318 个包、2,057 个文件 | `Web/web-receipt.json` 列出 26 项适配。相对 r28 增加延迟语法高亮、直接加载脚本 Blob、原生草稿交接、稳定的调试路径 |
+| 进程内执行器 | 自建 QEMU 10.0.12-utm（GPLv2）、GLib 2.83.0（LGPL-2.1+）、libslirp 4.9.1（BSD）。另含 PCRE2、proxy-libintl、libucontext、libfdt | 检查 arm64 iOS Mach-O 和动态导入。除系统库仅有上述三个框架，无 SPICE、Vulkan、预编译 OpenSSL 或其他 UTM App 组件。组合可执行程序按 GPLv2 分发 |
+| Linux | Alpine 6.18.52-0-virt 与模块、Debian 13 arm64、Node 24.21.0、pnpm 11.28.4、BusyBox 和本项目 agent，独立 guest | 与签名 Debian 索引核对 135 个二进制包到 92 个源码包的映射。附内核补丁和配置、Node 源码、pnpm 发布包。没有旧 Harness 树、静态通信凭据或用户盘 |
+
+实际依赖与保守补充项由 `runtime/release/dependencies.py` 列出。`sources.json` 包含 908 项锁定输入，`Notices/index.json` 包含 731 条离线声明。Worker 构建链与部分前端内嵌依赖使用额外的归档覆盖，前端预打包产物仍按官方发布包逐字节锁定。ExcelJS 浏览器包中的间接依赖按内嵌源码映射补充，部分经构建工具改写的文件无法唯一反推上游的发布版本，因此补充表不作为每一行代码的唯一版本证明。有关代码和许可文本均保存在可检查的上游归档内。
+
+主要许可参考 [QEMU 许可证](https://www.qemu.org/docs/master/about/license.html)、[GPLv2](https://www.qemu.org/license-gpl-2/)、[LGPL-2.1](https://spdx.org/licenses/LGPL-2.1-or-later.html)、[GPLv3](https://spdx.org/licenses/GPL-3.0-only.html) 和 [Harness LICENSE](https://github.com/deepseek-ai/deepseek-harness/blob/639ed015397290b3745d163aafe02ffee4aa3f84/LICENSE)。`runtime/release/notices.py` 保留上游许可正文、声明、执行器中附加的宽松许可文件头和 Debian 的 copyright / common-licenses。工程核查范围见[简报](license-review-brief.md)。
+
+## 历史清单（给 #14 的材料）
 
 **状态：已按 iPad 候选构建收据核对（2026-10-21，r28）。** 本文列出候选 App 随 IPA 分发的组件。核对用的是当前装在用户 iPad 上的签名构建 r28（与 main `7eb19c1` 的源码一致；之后的 main 只改了文档）。上一次核对是 2026-10-11 的 r9。iPad `.app` 约 1.1 GB：Linux 输入约 1.0 GB，执行器约 100 MB。给法律判断用的问题见 [许可证审查简报](license-review-brief.md)。
 

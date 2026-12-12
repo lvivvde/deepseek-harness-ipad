@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Build the bundled guest from locked, locally prepared inputs."""
 import argparse
+import base64
 import hashlib
 import json
 import gzip
 import io
 import lzma
 from pathlib import Path, PurePosixPath
-import plistlib
 import shutil
 import stat
 import subprocess
@@ -175,18 +175,27 @@ def patch_client_bridges(harness):
             }, 'ipad.sidebar-preview');""")
 
 def build(args, lock):
-    if not args.output or not args.harness or not args.mke2fs or not args.unsquashfs:
-        raise ValueError('Build requires --output, --harness, --mke2fs and --unsquashfs')
-    if digest(HERE / 'harness-package-lock.json') != lock['harnessLockSHA256'] or \
-       digest(args.harness / 'package-lock.json') != lock['harnessLockSHA256']:
-        raise ValueError('Harness lockfile mismatch; prepare with npm ci')
-    app = plistlib.loads((HERE.parent / 'ios/HarnessApp/Sources/Info.plist').read_bytes())
-    if app['CFBundleShortVersionString'] != lock['runtimeVersion'] or lock['protocolVersion'] != 1:
-        raise ValueError('App/runtime version or protocol mismatch')
-    package = json.loads((args.harness / 'node_modules/@deepseek-ai/dsh/package.json').read_text())
-    if package['version'] != lock['harnessVersion']:
-        raise ValueError('Unexpected Harness version')
+    if not args.output or not args.mke2fs or not args.unsquashfs or not (args.harness or args.pnpm_archive):
+        raise ValueError('Build requires --output, --mke2fs, --unsquashfs and either --pnpm-archive or --harness')
+    package_lock = HERE / 'harness-package-lock.json'
+    if digest(package_lock) != lock['harnessLockSHA256'] or lock['protocolVersion'] != 1:
+        raise ValueError('Lockfile or guest protocol mismatch')
     entries = {}
+    if args.pnpm_archive:
+        # The Worker supplies Harness. Linux only needs the toolchain. Keep the exact pnpm
+        # package from the same lock without copying a host npm tree into the system disk.
+        pinned = json.loads(package_lock.read_text())['packages']['node_modules/pnpm']
+        archive_bytes = args.pnpm_archive.read_bytes()
+        if 'sha512-' + base64.b64encode(hashlib.sha512(archive_bytes).digest()).decode() != pinned['integrity']:
+            raise ValueError('pnpm integrity mismatch')
+        with tarfile.open(fileobj=io.BytesIO(archive_bytes)) as archive:
+            read_tar(archive, entries, prefix='opt/pnpm/', strip=1)
+    else:
+        if digest(args.harness / 'package-lock.json') != lock['harnessLockSHA256']:
+            raise ValueError('Harness lockfile mismatch; prepare with npm ci')
+        package = json.loads((args.harness / 'node_modules/@deepseek-ai/dsh/package.json').read_text())
+        if package['version'] != lock['harnessVersion']:
+            raise ValueError('Unexpected Harness version')
     for item in lock['inputs']:
         if 'package' not in item: continue
         package_path = Path(args.inputs) / item['file']
@@ -218,8 +227,9 @@ def build(args, lock):
     entries['etc/resolv.conf'] = (stat.S_IFLNK | 0o777, b'/run/resolv.conf')
     entries['etc/udhcpc/default.script'] = (stat.S_IFREG | 0o755, (HERE / 'guest/default.script').read_bytes())
     entries['etc/gitconfig'] = (stat.S_IFREG | 0o644, (HERE / 'guest/gitconfig').read_bytes())
-    entries['usr/sbin/harness-init'] = (stat.S_IFREG | 0o755, (HERE / 'guest/harness-init').read_bytes())
-    metadata = dict(runtimeVersion=lock['runtimeVersion'], protocolVersion=lock['protocolVersion'],
+    if args.harness:
+        entries['usr/sbin/harness-init'] = (stat.S_IFREG | 0o755, (HERE / 'guest/harness-init').read_bytes())
+    metadata = dict(guest='worker-tools' if args.pnpm_archive else 'legacy', runtimeVersion=lock['runtimeVersion'], protocolVersion=lock['protocolVersion'],
                     inputManifestSHA256=digest(Path(args.lock)), debianSnapshot=lock['debianSnapshot'])
     entries['etc/harness-runtime.json'] = (stat.S_IFREG | 0o644, (json.dumps(metadata) + '\n').encode())
     certificates = b''.join(data for name, (mode, data) in entries.items()
@@ -231,17 +241,23 @@ def build(args, lock):
         root = Path(scratch) / 'system'
         root.mkdir()
         write_tree(entries, root)
-        harness = root / 'opt/harness'
-        shutil.copytree(args.harness, harness, symlinks=True)
-        for script in ('harness-start.cjs', 'compile-cache-flush.cjs', 'clean-locks.cjs', 'transfer.cjs', 'project-lifecycle.mjs', 'preview.cjs', 'supervisor.cjs', 'user-disk.cjs', 'control.cjs', 'backup.cjs', 'AGENTS.md'):
-            shutil.copyfile(HERE / 'guest' / script, harness / script)
-        patch_client_bridges(harness)
-        shutil.copytree(HERE / 'guest/examples', harness / 'examples')
-        dsh = root / 'usr/local/bin/dsh'
-        dsh.write_text('#!/bin/sh\nexec /opt/node/bin/node /opt/harness/node_modules/@deepseek-ai/dsh/lib/bin.js "$@"\n')
-        dsh.chmod(0o755)
-        pnpm = root / 'usr/local/bin/pnpm'
-        pnpm.write_text('#!/bin/sh\nexec /opt/node/bin/node /opt/harness/node_modules/pnpm/bin/pnpm.mjs "$@"\n')
+        if args.pnpm_archive:
+            pnpm = root / 'opt/node/bin/pnpm'
+            if pnpm.is_symlink():
+                pnpm.unlink()
+            pnpm.write_text('#!/bin/sh\nexec /opt/node/bin/node /opt/pnpm/bin/pnpm.mjs "$@"\n')
+        else:
+            harness = root / 'opt/harness'
+            shutil.copytree(args.harness, harness, symlinks=True)
+            for script in ('harness-start.cjs', 'compile-cache-flush.cjs', 'clean-locks.cjs', 'transfer.cjs', 'project-lifecycle.mjs', 'preview.cjs', 'supervisor.cjs', 'user-disk.cjs', 'control.cjs', 'backup.cjs', 'AGENTS.md'):
+                shutil.copyfile(HERE / 'guest' / script, harness / script)
+            patch_client_bridges(harness)
+            shutil.copytree(HERE / 'guest/examples', harness / 'examples')
+            dsh = root / 'usr/local/bin/dsh'
+            dsh.write_text('#!/bin/sh\nexec /opt/node/bin/node /opt/harness/node_modules/@deepseek-ai/dsh/lib/bin.js "$@"\n')
+            dsh.chmod(0o755)
+            pnpm = root / 'usr/local/bin/pnpm'
+            pnpm.write_text('#!/bin/sh\nexec /opt/node/bin/node /opt/harness/node_modules/pnpm/bin/pnpm.mjs "$@"\n')
         pnpm.chmod(0o755)
         for name in ('yarn', 'yarnpkg'):
             command = root / 'usr/local/bin' / name
@@ -254,7 +270,8 @@ def build(args, lock):
             stub = root / 'usr/local/bin' / command
             stub.write_text('#!/bin/sh\nprintf "%s\\n" "首版暂不支持 Python、原生编译或系统包安装；请使用纯 JS 或 linux-arm64 glibc 预编译依赖。" >&2\nexit 126\n')
             stub.chmod(0o755)
-        (harness / 'ipad.patch.yml').write_text(ipad_profile_patch())
+        if args.harness:
+            (harness / 'ipad.patch.yml').write_text(ipad_profile_patch())
         seed = Path(scratch) / 'user'
         seed.mkdir(mode=0o700)
         (seed / '.harness-layout-version').write_text('1\n')
@@ -285,7 +302,9 @@ def main():
     parser.add_argument('--lock', required=True)
     parser.add_argument('--verify-inputs', action='store_true')
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--harness', type=Path)
+    tools = parser.add_mutually_exclusive_group()
+    tools.add_argument('--pnpm-archive', type=Path, help='Worker App: pinned pnpm tarball, no second copy of Harness')
+    tools.add_argument('--harness', type=Path, help='Legacy guest only: complete Harness installation')
     parser.add_argument('--mke2fs')
     parser.add_argument('--unsquashfs')
     parser.add_argument('--system-mib', type=int, default=1024)

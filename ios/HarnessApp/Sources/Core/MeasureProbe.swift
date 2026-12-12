@@ -43,7 +43,7 @@ import os
 /// Each phase writes `<root>/probe/measure-<phase>.json` with numbers and fixed codes only, tagged with
 /// the launch's `run` id and marked `done` once final.
 public enum MeasureProbe {
-    public enum Phase: String {
+    public enum Phase: String, Sendable {
         case cold, scheduling, lifecycle, background, backgroundIdle = "background-idle"
         case execution, executionHold = "execution-hold", executionStale = "execution-stale"
         case network
@@ -1110,7 +1110,7 @@ public enum MeasureProbe {
     }
 
     /// When the kernel started this process.
-    static func processStart() -> Date? {
+    public static func processStart() -> Date? {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]

@@ -1,6 +1,6 @@
 # 模型流式网关设计
 
-> 2026-10-21：文中的研究 App 和原型代码（`runtime/prototypes/`、`ios/LinuxPrototype` 等）已随[单一 App 方案](single-app-plan.md)删除，可在提交 `111817f` 及以前的 Git 历史中查看。 网关已接进 App（`AppHost`）。
+> 2026-10-21：文中的研究 App 和原型代码（`runtime/prototypes/`、`ios/LinuxPrototype` 等）已随[单一 App 方案](single-app-plan.md)删除，可在[移除前的源码](https://github.com/lvivvde/deepseek-harness-ipad/tree/1290821f4f3930748df6dad84555c6e703a80d23)中查看。 网关已接进 App（`AppHost`）。
 
 依据：[ADR 0003](../adr/0003-native-worker-with-project-linux.md)，[#39](https://github.com/lvivvde/deepseek-harness-ipad/issues/39) 关口 4。2026-10-06 创建。
 

@@ -32,7 +32,7 @@ Web 模拟的第一版端点覆盖没有生效，合成占位 Key 得到 AUTH �
 
 ## 两个修复
 
-1. 原生项目行的 UIButton 在弹出菜单时隐藏自身呈现，项目文字随之消失，但辅助功能节点仍存在。保留独立 SwiftUI 行标签，UIKit 透明按钮只负责锚定菜单和动作；项目和回收站行均做浅色/深色截图 OCR。测试独立于 QEMU 与正式用户数据，保存在 [原生菜单回归说明](../../ios/HarnessApp/UITests/NativeMenu/README.md)。
+1. 原生项目行的 UIButton 在弹出菜单时隐藏自身呈现，项目文字随之消失，但辅助功能节点仍存在。保留独立 SwiftUI 行标签，UIKit 透明按钮只负责锚定菜单和动作；项目和回收站行均做浅色/深色截图 OCR。测试独立于 QEMU 与正式用户数据，保存在 [原生菜单回归说明](https://github.com/lvivvde/deepseek-harness-ipad/blob/1290821f4f3930748df6dad84555c6e703a80d23/ios/HarnessApp/UITests/NativeMenu/README.md)。
 2. 示例 `ipad-hello-plugin` 原先挂在提供 Agent 注册表的插件子分支下，其工具未进入实际 Agent 的模型面。改为与内置工具同层的 root 插件贡献。旧 guest 包在模型验收中明确报 `PLUGIN_NOT_ADVERTISED_TO_MODEL`；向新临时盘注入当前示例源码后，声明、执行及结果返回均通过。既有用户示例和 profile 不被自动覆盖；已经安装的旧示例仍需后续有意识地更新，不能把源码修复当作当前 iPad 已修复。
 
 ## 真机上没有破坏数据的补充观察

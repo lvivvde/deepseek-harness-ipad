@@ -1,10 +1,10 @@
-# 官方 Harness 的 iPad App 适配 Spec
+# 旧版 iPad App 适配规格（2026-10-04 归档）
 
-> 2026-10-21：文中的研究 App 和原型代码（`runtime/prototypes/`、`ios/LinuxPrototype` 等）已随[单一 App 方案](single-app-plan.md)删除，可在提交 `111817f` 及以前的 Git 历史中查看。 本文描述的旧正式 App（`org.lvivvde.harness.ipad`）也已退役，现在的 App 见 [ios/HarnessApp/README.md](../../ios/HarnessApp/README.md)。
+> 2026-10-21：文中的研究 App 和原型代码（`runtime/prototypes/`、`ios/LinuxPrototype` 等）已随[单一 App 方案](single-app-plan.md)删除，可在[移除前的源码](https://github.com/lvivvde/deepseek-harness-ipad/tree/1290821f4f3930748df6dad84555c6e703a80d23)中查看。 本文描述的旧正式 App（`org.lvivvde.harness.ipad`）也已退役，现在的 App 见 [ios/HarnessApp/README.md](../../ios/HarnessApp/README.md)。
 
 状态：2026-10-04，M1–M3 核心实现已进入 main，工具与存储设置已补代码；真机验收仍待集中完成。本文固定应用体验并接入已关闭的首版范围、工作区与插件决策；实现状态见任务表，验收结论见验证记录。
 
-追踪入口：[规格：官方 Harness 的 iPad 全屏 App 适配与可安装版本](https://github.com/lvivvde/deepseek-harness-ipad/issues/15)。
+后续交付见[原生基础与 Linux 插件路线图](https://github.com/lvivvde/deepseek-harness-ipad/issues/15)。
 
 目标：安装一个自签 IPA，打开就是完整的官方 Harness。项目、会话和工具执行都属于 iPad 内的同一个 Linux 执行环境。用户不需要先打开诊断外壳、导入 guest，再打开一个可以点外侧关闭的网页弹窗。
 
@@ -105,7 +105,7 @@ Files 作为导入、导出与备份入口。首个版本不宣称外部 Files �
 - `PrototypeCommand.txt` 是实验 mailbox，不作为产品控制协议。正式控制入口要有请求结果与超时，诊断日志默认脱敏。
 - 正式工程使用独立 bundle ID 与数据容器。按运行时交付决策，不读取、迁移或覆盖现有原型 App 的项目与磁盘。
 
-证据：[原型源码](../../ios/LinuxPrototype/Sources/LinuxPrototypeApp.swift)、[桥接源码](../../ios/LinuxPrototype/Sources/QemuBridge.m)、[真机阶段记录](../prototypes/linux-prototype-progress.md)。源码结论来自本次精确读取；没有据图索引缺少某个符号而断言它不存在。
+证据：[原型源码](https://github.com/lvivvde/deepseek-harness-ipad/blob/1290821f4f3930748df6dad84555c6e703a80d23/ios/LinuxPrototype/Sources/LinuxPrototypeApp.swift)、[桥接源码](https://github.com/lvivvde/deepseek-harness-ipad/blob/1290821f4f3930748df6dad84555c6e703a80d23/ios/LinuxPrototype/Sources/QemuBridge.m)、[真机阶段记录](../prototypes/linux-prototype-progress.md)。源码结论来自本次精确读取；没有据图索引缺少某个符号而断言它不存在。
 
 ## 6. 首个可安装版本的验收
 

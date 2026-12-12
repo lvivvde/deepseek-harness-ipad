@@ -2,7 +2,7 @@
 
 工具入口：`python3 scripts/device.py --help`。只读：不配对、不索要密码、不安装或启动 App。CLI 日志和设备 JSON 只保存到本地私有输出目录（默认 `build/device-acceptance/<时间>/`），终端只报告固定结果。
 
-旧正式 App 的独立 UI-testing runner（`DeviceAcceptance`）、`status`、`build`、`run` 子命令和 Xcode 辅助脚本已随旧 App 删除，见提交 `111817f` 之前的历史。
+1.1.0 另附[独立 XCUITest 用例](../../runtime/acceptance/ipad/README.md)，用于验收已安装的开发签名包。旧 App 的 `DeviceAcceptance` 运行器和配套子命令已退役。
 
 ## 先只读连接
 
@@ -13,6 +13,13 @@ python3 scripts/device.py probe
 工具自动选唯一已连接、已配对的物理 iPad，读取锁定状态和 DeepSeek Harness（`org.lvivvde.harness.candidate`）的安装状态。无设备、未配对或多设备会报固定阻塞；多设备用 `--device-file build/device-acceptance/selected-device-private.json` 指定本地 JSON 的 `identifier`，不要打印其值。失败退出码 1，原始细节留 `*-private.log`。
 
 私有设备脚本（忽略的 `build/app/device/`）导入这个文件的 `Session`，在它之上安装、启动、结束和拉取文件，见[交接](../agents/handoff.md)。
+
+## 在已安装版本上做 UI 验收
+
+1. 探测后核对目标 App 和设备。默认 Bundle ID 只适用于使用该标识的安装。自签时按[运行器说明](../../runtime/acceptance/ipad/README.md)设置 `HARNESS_TEST_BUNDLE_ID`。
+2. 测试会结束并重开 App。先保存当前工作，再为这次安装解析容器并指定独立的 `HARNESS_TEST_ROOT`，覆盖安装后重新解析。避免使用正式数据根、共享临时目录或用户工作区。
+3. 使用中文界面串行运行原生草稿、文件、命令、停止和离线许可用例。[Beta 1 验收](native-startup-ipa.md)记录了文件测试一次等待键盘动画超时及重跑结果。
+4. 完成后核对临时目录的归属，按本次明细清理。不要用 `devicectl device copy to --remove-existing-content true` 清理单个子目录，曾观察到同级 WebKit 临时目录也被移除。仅移除本次安装的独立测试运行器，保留 App 并在普通环境下重启。
 
 ## App 名额
 

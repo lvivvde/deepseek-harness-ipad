@@ -38,7 +38,7 @@
 
 已验收的小范围是 API Key 模型响应、工作区登记、文件/Node 测试工具、独立串口复测和网页重开后的会话恢复。待验收：流式传输细节、连接中途故障恢复、持久化 POSIX 根文件系统、IPA 重签交付链、native 峰值内存、冷启动和代表命令性能。本票保持开放；小型 Node 任务不能替代整个原型的全部验收条件或首版生产闭环。
 
-构建资料见[执行器来源](linux-executor-build-sources.md)和[最小 guest 来源](miniguest-build-sources.md)，代码与运行方式见[原型说明](../../ios/LinuxPrototype/README.md)。Working Copy 工作区参考已记录到[工作区决策](https://github.com/lvivvde/deepseek-harness-ipad/issues/7#issuecomment-5965757506)。
+构建资料见[执行器来源](linux-executor-build-sources.md)和[最小 guest 来源](miniguest-build-sources.md)，代码与运行方式见[原型说明](https://github.com/lvivvde/deepseek-harness-ipad/blob/1290821f4f3930748df6dad84555c6e703a80d23/ios/LinuxPrototype/README.md)。Working Copy 工作区参考已记录到[工作区决策](https://github.com/lvivvde/deepseek-harness-ipad/issues/7#issuecomment-5965757506)。
 
 ## 2026-10-03：持久化 HOME 与启动采样
 

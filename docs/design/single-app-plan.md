@@ -1,50 +1,26 @@
-# 合并成一个 App 的方案
+# 单一 App 与 Linux 系统盘精简
 
-> 2026-10-21 用户确认：bundle ID 保留 `org.lvivvde.harness.candidate`，这次只做第 1 步。第 1 步在分支 `feat/single-app` 实现。目标：只留一个 App，也就是现在的 Harness Candidate；旧的正式 App 和研究原型退役。旧 App 里的数据不需要保留（用户 2026-10-21 确认）。
+[1.1.0 Beta 1](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1) 已完成两个阶段。现在只维护一个 DeepSeek Harness App。首次安装和更新见[签名指南](../../runtime/release/README.md#签名和安装)，实现入口见 [App 说明](../../ios/HarnessApp/README.md)。
 
-> 2026-12-13 更新。两个步骤都已实现。1.1.0 使用 512 MiB 系统盘，不再打包 `/opt/harness`。参见[当前构建](../../runtime/README.md)和[验证结果](../validation/native-startup-ipa.md)。以下保留最初提案。
+## 合并应用
 
-## 现状
+2026-10-21，[PR #72](https://github.com/lvivvde/deepseek-harness-ipad/pull/72) 将原候选 App 作为唯一应用入口，移除旧正式 App、研究 App 和旧数据导入器。保留默认 Bundle ID `org.lvivvde.harness.candidate`。自行签名请使用自己的唯一标识，后续更新沿用相同团队和 Bundle ID。切换团队或应用标识前先备份，不能假定新安装会继承原容器。
 
-| 部分 | 位置 | 去留 |
-| --- | --- | --- |
-| 候选 App 外壳 | `ios/HarnessApp/CandidateApp` | 保留，改成正式 App |
-| 候选 App 用到的 Swift 模块 | `Sources/Candidate`、`Host`、`Workspace`、`NativeTools`、`LinuxPlugin`、`ModelGateway` | 保留 |
-| 旧 App 导入 | `Sources/Candidate/BackupImport.swift`、`Sources/Migration` | 删除：旧数据不要了 |
-| 旧正式 App | `Sources/Native`、`Sources/Core`、`HarnessApp.xcodeproj`、`Tests`、`UITests`、`scripts/` 里只给旧 App 用的脚本、`runtime/package-ipa.py`、`check-boot.py` | 删除 |
-| 研究 App | `runtime/prototypes/plan500-ipad` 的 Swift 和构建脚本 | 删除 |
-| 构建还在用的原型文件 | 原生 Git 的 4 个 JS、guest agent（`plan500-lease`）、initramfs 构建（`plan500-sharing`、`plan500-darwin`）、Worker 依赖锁（`plan500-worker`）、执行器整理脚本（`ios/LinuxPrototype/scripts/prepare-runtime.py`） | 挪到正式目录，其余原型删除 |
-| 研究和验收文档 | `docs/research`、`docs/validation` 等 | 保留作历史，文首注明对应的是旧 App 或原型 |
+| 现有入口 | 用途 |
+| --- | --- |
+| [App/Sources](../../ios/HarnessApp/App/Sources/) | SwiftUI 入口、原生草稿、工作区文件、命令和完整官方工作台 |
+| [Sources/Core](../../ios/HarnessApp/Sources/Core/) | 项目登记、原生工作区网关、会话恢复、插件和 Linux 生命周期 |
+| [runtime/app](../../runtime/app/) | 工作台适配、Worker 桥接和 Xcode 工程生成 |
+| [runtime/release](../../runtime/release/) | 执行器构建、未签名 IPA 核查、重签及对应源码 |
 
-删掉的东西都还在 Git 历史里，需要时能找回。
+[PR #73](https://github.com/lvivvde/deepseek-harness-ipad/pull/73) 恢复了完整官方工作台。[PR #75](https://github.com/lvivvde/deepseek-harness-ipad/pull/75) 增加 iPad 原生输入入口。原生输入框显示后即可写草稿，工作台和 Linux 并行准备。选择「放入会话」后仍由用户在工作台发送。
 
-## 第 1 步：只留一个 App（不重建 Linux 镜像）
+## 精简 Linux
 
-1. App 改名为 **DeepSeek Harness**（旧 App 的名字），去掉界面和代码注释里的“候选”。
-2. `make` 命令改成 `make web`、`make app`、`make ipad`、`make test`，去掉旧 App 的目标。
-3. 删除上表中标为“删除”的部分，把构建还在用的原型文件挪到 `runtime/` 下的正式位置。Linux 镜像的内容不变，所以已核对的哈希都还有效。
-4. Swift 模块名（`HarnessCandidate` 等）和 `runtime/candidate` 目录改成不带“候选”的名字。纯改名，单独一个提交，方便审查。
-5. README、开发说明和交接改成只有一条构建路径。
-6. 重新打包装到 iPad 上冒烟：打开项目、跑一条 Linux 命令、Git 提交、模型回答一次。
-7. 从 iPad 上卸载旧的正式 App 和研究 App（卸载前再问你一次）。
+2026-12-13，1.1.0 将只读系统盘从 1,024 MiB 缩至 512 MiB，移除 `/opt/harness` 中重复的官方依赖。官方 Worker 使用 App 内的网页资源。Linux 继续提供 Node、pnpm、Git、终端和开发服务器。iPad 执行器由 QEMU、GLib 和 libslirp 三个自建框架组成。
 
-## 第 2 步：精简 Linux 系统盘（需要重建镜像，可以以后做）
+未签名 IPA 为 194,127,987 字节，包内文件解开后约 633 MiB。公开包经本地重签、覆盖安装，真机复验了工作区文件、命令、预览和热更新。完整 Git 获取到推送的六步验收来自较早的候选版。参见[当前运行时](../../runtime/README.md)、[发布版验收](../validation/native-startup-ipa.md)与[小型项目 Git 闭环](../validation/issue18-git-loop.md)。
 
-现在的 `system.raw` 里有旧 App 用的 `/opt/harness`（约 537 MB 的官方 npm 树和旧 guest 脚本），新 App 根本不运行它。去掉以后：
+## 历史记录
 
-- IPA 从约 1.1 GB 降到约 0.6 GB；
-- 镜像的构建步骤可以合成一个脚本，不再经过旧 App 的构建器和三个原型目录。
-
-代价是要在 Lima 虚拟机里重建系统盘和 initramfs，然后在 iPad 上把 Linux 相关的验收重跑一遍（Linux 项目、Git 闭环、预览）。
-
-## 要你决定的
-
-**bundle ID。** 我推荐保留 `org.lvivvde.harness.candidate`：
-
-- iPad 上现在的 App 直接覆盖安装，项目和设置都还在，不用重新配置；
-- bundle ID 用户看不到，界面上显示的是“DeepSeek Harness”；
-- 别人从源码构建时，本来就得换成自己的 bundle ID（同一个 ID 只能属于一个开发者账号），所以构建脚本会让它在私有签名文件里可改。
-
-如果改用旧 App 的 `org.lvivvde.harness.ipad`，就是装一个新 App：现在 Candidate 里的项目和设置不会带过去，需要重新输入 Key、重新克隆项目。
-
-**做到哪一步。** 我推荐这次只做第 1 步，第 2 步以后再说。
+[原始提案](https://github.com/lvivvde/deepseek-harness-ipad/blob/111817fc9c11dd18ad946bdca662e58eb369a0ea/docs/design/single-app-plan.md)保留当时的目录取舍和体积预估。[合并前的源码](https://github.com/lvivvde/deepseek-harness-ipad/tree/1290821f4f3930748df6dad84555c6e703a80d23)包含已退役的原型及旧 App。

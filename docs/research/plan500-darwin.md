@@ -1,6 +1,6 @@
 # 方案500：Darwin 宿主 9P 与 Swift 网关验证
 
-2026-10-05，北京时间。用户要求“继续下一步”，按[写租约报告](plan500-write-lease.md)记录的下一关口执行：Darwin 文件行为与 9P backend，以及 Swift 网关。继续 [Issue32](https://github.com/lvivvde/deepseek-harness-ipad/issues/32)、[PR36](https://github.com/lvivvde/deepseek-harness-ipad/pull/36)。源码与复跑入口见 [Darwin 探针](../../runtime/prototypes/plan500-darwin/README.md)。
+2026-10-05，北京时间。用户要求“继续下一步”，按[写租约报告](plan500-write-lease.md)记录的下一关口执行：Darwin 文件行为与 9P backend，以及 Swift 网关。继续 [Issue32](https://github.com/lvivvde/deepseek-harness-ipad/issues/32)、[PR36](https://github.com/lvivvde/deepseek-harness-ipad/pull/36)。源码与复跑入口见 [Darwin 探针](https://github.com/lvivvde/deepseek-harness-ipad/blob/1290821f4f3930748df6dad84555c6e703a80d23/runtime/prototypes/plan500-darwin/README.md)。
 
 ## 结论
 

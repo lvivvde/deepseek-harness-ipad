@@ -43,6 +43,10 @@
 
 `native` 项在任何状态下都可用。`unsupported` 项始终不可用，原因 `SHARE_MODE_NONE`。阶段规则见 [linux-plugin-scheduling.md](linux-plugin-scheduling.md)。
 
+## 1.1.0 的入口和限制
+
+原生输入草稿、工作区文件编辑和命令面板的操作说明见 [App 指南](../../ios/HarnessApp/README.md#使用)。输入草稿独立于表中的 `drafts`，后者用于工作区修改。原生命令面板向已绑定工作区的 Linux 提交命令，单条上限为 120 秒。模型的 shell 工具单条上限为 60 秒。切换「下次启动」的工作区只影响下一个 App 进程。见[执行与取消验收](../validation/native-startup-ipa.md#linux)。
+
 ## App 的声明
 
 App（#17 时称候选 App）显示的是正式范围加上 App 自己的缺口，由 `AppHost.gapDeclaration` 生成。路径划分不变，不足之处写进声明，不隐藏：

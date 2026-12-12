@@ -1,6 +1,6 @@
-# Linux 执行与写租约结算（架构候选 2）
+# Linux 执行与写租约结算
 
-状态：2026-10-11 用户已确认原生侧范围和具体设计；实现、验证与两轴审查已完成；用户已授权推送及创建草稿 [PR #56](https://github.com/lvivvde/deepseek-harness-ipad/pull/56)，base 为 main，用户已授权用 merge commit 合入 main；实时合并状态以 PR 页面为准。基线为 `c81f9dc`（PR #53 已合并）；开工时会话恢复 PR #54 仍开放，本项从 `origin/main` 独立开展，不依赖其未合并实现。
+[PR #56](https://github.com/lvivvde/deepseek-harness-ipad/pull/56) 于 2026-10-11 合入主干（`e8bc17e`）。本文记录当时的设计与验证。另见[会话恢复](session-recovery.md)、[真机执行验收](../validation/ipad-linux-execution.md)与 [1.1.0 的 Linux 回归](../validation/native-startup-ipa.md#linux)。
 
 ## 问题与证据
 
@@ -98,7 +98,7 @@ Gateway 的全部终端兼容入口现在校验同一进程登记及项目归属
 
 用户询问合并条件时，main 已合入会话恢复 PR #54（`021959c`）。本项以 merge 同步 main，仅交接文档发生冲突，已保留两项记录并更新合并状态；AppHost 及测试自动合并，LinuxExecution/Gateway 保持已审查实现。组合两轴审查无新发现，Host 基线采集仍通过同一 Gateway.storeLock，Host 锁不跨存储或恢复调用。
 
-组合后 `make check`、`make test-app` 全量测试通过（网关 35、候选宿主 20 项）；`make test-candidate` 恢复合同 9、桥接 20、构建闸门 15 项全通过，无跳过。重新生成固定依赖网页，macOS/iPad 未签名构建复验成功；脱敏收据在忽略的 `build/candidate/linux-execution-{mac,ipad}-integrated/build-safe.json`。未安装、未上真机。用户已具体授权将本 PR 转为待合并并用 merge commit 合入 main。
+组合后 `make check`、`make test-app` 全量测试通过（网关 35、候选宿主 20 项）；`make test-candidate` 恢复合同 9、桥接 20、构建闸门 15 项全通过，无跳过。重新生成固定依赖网页，macOS/iPad 未签名构建复验成功；脱敏收据在忽略的 `build/candidate/linux-execution-{mac,ipad}-integrated/build-safe.json`。未安装、未上真机。此后已通过合并提交 `e8bc17e` 纳入主干。
 
 ## 真机验收
 

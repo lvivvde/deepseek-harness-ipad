@@ -6,7 +6,13 @@ status: accepted
 
 方案500：固定官方 Worker 的会话与模型 Agent 运行在 WKWebView 中，由 Swift 网关管理唯一的原生项目工作区和耐久状态；只有启用 Linux 插件的项目才在打开时异步准备无 JIT guest，需要 Linux 的工具等真实 ready 后自动执行一次。选择它，是因为冷启动 Linux 前用户已能打开会话、读写项目并恢复状态，同时保留 Linux shell、子进程和依赖兼容。
 
-用户于 2026-10-06 确认此决定，含 `none` 共享模式与“事后检测并转为冲突”的隔离语义。它取代 [ADR 0001](0001-local-linux-emulation.md) 中“官方 Harness 本身先在完整 Linux 内运行”的部分；无 JIT Linux 模拟仍是 Linux 执行路径。证据是独立 iPad 研究 App 上的有界检查：两种 9P 模式各 23 项 Worker/网关协作 + 9 项进程恢复，以及 `none` 模式真实模型小闭环 8/8（官方 Agent 带版本修改文件，Linux 精确运行测试后返回最终结果），见 [Worker/Swift/Linux 报告](../research/plan500-worker-gateway.md)。完整 G0–G7 均未通过。
+用户于 2026-10-06 确认此决定，含 `none` 共享模式与“事后检测并转为冲突”的隔离语义。它取代 [ADR 0001](0001-local-linux-emulation.md) 中“官方 Harness 本身先在完整 Linux 内运行”的部分；无 JIT Linux 模拟仍是 Linux 执行路径。证据是独立 iPad 研究 App 上的有界检查：两种 9P 模式各 23 项 Worker/网关协作 + 9 项进程恢复，以及 `none` 模式真实模型小闭环 8/8（官方 Agent 带版本修改文件，Linux 精确运行测试后返回最终结果），见 [Worker/Swift/Linux 报告](../research/plan500-worker-gateway.md)。当时只完成了有界研究，完整 G0–G7 尚未验收。
+
+## 实施进展（2026-12-13）
+
+- [六项前置关口](https://github.com/lvivvde/deepseek-harness-ipad/issues/39)已按约定范围完成。[原生运行时核对](../validation/issue17-closeout.md)、[Git 闭环](../validation/issue18-git-loop.md)和[插件兼容性](../validation/issue23-plugins.md)记录了各阶段的证据及例外。
+- [单一 App](../design/single-app-plan.md)沿用原生工作区。下文旧数据迁移与回退是原决策中的要求，相关导入器随旧 App 退役。1.1.0 的 Linux 只读系统盘直接随 App 交付。
+- [1.1.0 预发布验收](../validation/native-startup-ipa.md)覆盖原生输入、文件、会话交接、Linux 和预览。保留完整官方工作台，当前范围见[能力声明](../design/capability-declaration.md)。
 
 ## 决定
 
@@ -18,12 +24,12 @@ status: accepted
 - **Linux 生命周期**：每个 App 进程最多启动一次 QEMU；VM 退出沿用诊断加关闭重开，不假定同进程可重启。“后台准备”只指前台期间的异步准备。
 - **交付与数据**：[ADR 0002](0002-runtime-ships-inside-ipa.md) 继续适用：运行时随 IPA 整体交付，系统内容只读，用户数据不被覆盖。旧用户盘不直接挂作新工作区；迁移走隔离备份、逐文件核验，并保留旧 App 与旧用户盘作回退。
 
-## 首个正式兼容范围的前置关口
+## 首个正式兼容范围的前置关口（决策时的要求）
 
 接受方向不等于产品可交付。下列关口由 #17 起的实现关闭，任一项不通过就收紧兼容范围，不跳过：
 
 1. **G2 耐久数据**：活动写者崩溃、注入未完成写入、损坏日志下只提交完整记录、保留可恢复副本；明确会话与项目之间不是跨文件事务时的恢复规则。
-2. **G1 模型路径**：增量流式交付、取消、认证与网络错误；当前 SSE 是缓冲交付。
+2. **G1 模型路径**：增量流式交付、取消、认证与网络错误；研究版本的 SSE 当时为缓冲交付，后续实现见[增量流式网关](../design/model-gateway.md)。
 3. **G3/G5 Git 与 hook**：首个范围内的 Git 操作在原生与 Linux 两侧一致；阻止型 hook 在提交前执行，失败无提交或远端副作用。
 4. **官方工具等价**：研究只注册了三个工具。正式版本要把首个范围内的 fs、编辑、搜索与 Git 工具接入原生工作区，不能经继承 VFS 或 subagent 绕过。
 5. **G7 迁移与回退**：从隔离备份迁入，逐文件核验，失败可回到旧交付包。

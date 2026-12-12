@@ -19,6 +19,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
     private(set) var keys: TerminalKeyRow!
     #endif
     private let logs: URL
+    private let opening: Task<Void, Error>
     /// The latest Worker event name, for the status line.
     var onEvent: ((String) -> Void)?
     /// Native calls can block (a Linux command, a model read); they never run on the main thread.
@@ -29,7 +30,8 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
     private var origin: URL?
     private static let logLimit = 8 << 20
 
-    init(host: AppHost, webRoot: URL, logs: URL) {
+    init(host: AppHost, webRoot: URL, logs: URL, opening: Task<Void, Error>) {
+        self.opening = opening
         self.host = host; assets = AssetServer(root: webRoot); self.logs = logs
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -65,13 +67,21 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
                 DispatchQueue.main.async {
                     switch answer {
                     case .success(let url): self?.origin = url; self?.view.load(URLRequest(url: url))
-                    case .failure: failed("ASSET_SERVER_FAILED")
+                    case .failure:
+                        self?.started = false
+                        failed("ASSET_SERVER_FAILED")
                     }
                 }
             }
         } catch {
+            started = false
             failed("ASSET_SERVER_FAILED")
         }
+    }
+
+    func reload(_ failed: @escaping (String) -> Void) {
+        guard let origin else { start(failed); return }
+        view.load(URLRequest(url: origin))
     }
 
     /// A project the user opened natively after the page loaded becomes a workspace in the Worker. A
@@ -84,6 +94,17 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
     func saveSession() {
         guard started else { return }
         view.evaluateJavaScript("window.candidateSave?.()")
+    }
+
+    /// Pass data as a structured argument, never as interpolated JavaScript. Only the
+    /// current official document can receive an explicit transfer from the native editor.
+    func writeDraft(_ text: String) async -> String {
+        guard trusted(view.url) else { return "unavailable" }
+        do {
+            let reply = try await view.callAsyncJavaScript("return window.candidateWriteDraft?.(text)",
+                                                            arguments: ["text": text], in: nil, contentWorld: .page)
+            return reply as? String ?? "unavailable"
+        } catch { return "unconfirmed" }
     }
 
     private func trusted(_ url: URL?) -> Bool {
@@ -123,6 +144,14 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
         webView.load(URLRequest(url: origin))
     }
 
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { onEvent?("page-failed") }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { onEvent?("page-failed") }
+    }
+
     private func openExternally(_ action: WKNavigationAction) {
         guard action.navigationType == .linkActivated || action.targetFrame == nil, let url = action.request.url,
               url.scheme == "https" || url.scheme == "http" else { return }
@@ -138,6 +167,14 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
         guard trusted(message.frameInfo), let body = message.body as? [String: Any] else {
             replyHandler(nil, "REQUEST_REFUSED"); return
         }
+        Task { @MainActor in
+            do { try await opening.value }
+            catch { replyHandler(nil, "WORKSPACE_OPEN_FAILED"); return }
+            handle(body, replyHandler: replyHandler)
+        }
+    }
+
+    private func handle(_ body: [String: Any], replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
         let host = self.host
         nonisolated(unsafe) let request = body
         calls.async {

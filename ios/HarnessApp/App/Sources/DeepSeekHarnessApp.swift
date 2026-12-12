@@ -48,7 +48,11 @@ struct AppView: View {
                 }
             }
         }
+        #if os(iOS)
+        .overlay { NativeStart(model: model, composer: model.composer, showingStatus: $showingStatus) }
+        #else
         .overlay(alignment: .bottomTrailing) { statusButton }
+        #endif
         .sheet(isPresented: $showingStatus) { StatusSheet(model: model) }
         .onChange(of: model.sessionPhase) { phase in if phase == "BLOCKED" { showingStatus = true } }
         .onChange(of: scenePhase) { phase in if phase != .active { model.saveSession() } }
@@ -62,6 +66,9 @@ struct AppView: View {
             WebView(view: web.view)
             #endif
         } else {
+            #if os(iOS)
+            Color.clear
+            #else
             VStack(spacing: 14) {
                 Text("DeepSeek Harness").font(.title2.weight(.semibold))
                 if let failure = model.failure {
@@ -72,6 +79,7 @@ struct AppView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #endif
         }
     }
 
@@ -102,6 +110,9 @@ struct StatusSheet: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingFresh = false
+    #if os(iOS)
+    @AppStorage("preferNativeDraft") private var preferNativeDraft = false
+    #endif
 
     var body: some View {
         NavigationStack {
@@ -131,13 +142,21 @@ struct StatusSheet: View {
                 Section {
                     LabeledContent("状态", value: linuxStatus)
                     LabeledContent("绑定工作区", value: model.projects.first { $0.id == model.boundProject }?.name ?? "—")
+                    Picker("下次启动", selection: Binding(get: { model.preferredProject }, set: model.preferLinux)) {
+                        Text("按工作区名称排序").tag(String?.none)
+                        ForEach(model.projects.filter { $0.open && $0.pluginEnabled }) { project in
+                            Text(project.name).tag(Optional(project.id))
+                        }
+                    }
+                    .accessibilityIdentifier("linux.preferred")
+                    .disabled(!model.workspacesReady || model.savingPreference)
                     if let diagnostic = model.diagnostic {
                         LabeledContent("上次失败", value: diagnostic)
                         Text("关闭并重新打开 App 之前，Linux 保持关闭。").font(.caption).foregroundStyle(.secondary)
                     }
                     if let failure = model.failure { Text(failure).foregroundStyle(.red).font(.caption) }
                 } header: { Text("Linux") } footer: {
-                    Text("Linux 绑定到第一个启用 Linux 插件的工作区。").font(.caption)
+                    Text("Linux 每次启动只能绑定一个工作区。更改选择后，当前命令继续运行，下次完全退出并重新打开 App 时生效。").font(.caption)
                 }
                 Section {
                     Button("查找开发服务器") { model.scanPreviewPorts() }.disabled(model.boundProject == nil)
@@ -147,6 +166,20 @@ struct StatusSheet: View {
                     if model.previewURL != nil { Button("关闭预览") { model.closePreview() } }
                 } header: { Text("预览") } footer: {
                     Text("只在本 App 内显示；关闭预览不会停止服务器。").font(.caption)
+                }
+                #if os(iOS)
+                Section {
+                    Toggle("启动时停留在原生草稿", isOn: $preferNativeDraft)
+                        .accessibilityIdentifier("native.preferDraft")
+                } footer: {
+                    Text("关闭后，工作台就绪时会自动打开。正在编辑或有本地草稿时仍会停留在草稿页。")
+                }
+                #endif
+                Section("关于本版本") {
+                    LabeledContent("DeepSeek Harness", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+                    if OpenSourceView.included {
+                        NavigationLink("开源许可") { OpenSourceView() }.accessibilityIdentifier("native.notices")
+                    }
                 }
                 ForEach(model.projects.filter(\.open)) { project in
                     CapabilitySection(project: project) { model.releaseWriter(project.id) }

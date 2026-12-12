@@ -1,48 +1,49 @@
 # DeepSeek Harness for iPad
 
-目标：探索将 DeepSeek Harness 做成可在普通未越狱 iPad 上本地完成项目生产的应用。本项目只公开源码，不发布 IPA；想用的人从源码自行构建、签名安装（见[许可证审查简报](docs/design/license-review-brief.md)）。
+在 iPad 本地打开工作区、编辑文件、运行命令和预览项目。启动时可以先在 SwiftUI 输入框写草稿，完整的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 工作台和 Linux 在后台各自准备。项目由社区独立维护，和上游没有隶属关系。
 
-当前状态（2026-10-21）：只有一个 App，**DeepSeek Harness**。已在 iPad 上验收 Linux 项目、Git 开发闭环、插件安装、预览与 HMR、键盘和前后台恢复；未测项和已知缺口见 [开发交接](docs/agents/handoff.md)。旧的正式 App 和研究原型已退役，代码在 Git 历史里（[合并方案](docs/design/single-app-plan.md)）。
+**[下载 1.1.0 Beta 1](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1)** · [安装与重建](runtime/release/README.md) · [真机数据](docs/validation/native-startup-ipa.md)
 
-架构见 [ADR 0003](docs/adr/0003-native-worker-with-project-linux.md)：官方 Harness 的实验 Web Worker 在 WKWebView 里运行，沿用官方界面；Swift 原生层是项目文件、只读 Git 和模型请求的唯一权威；Linux 是项目级插件，在 App 进程内的 QEMU（无 JIT）里运行 shell、Git 写操作和开发服务器。Harness 是智能体运行框架，App 不包含 DeepSeek 模型权重，模型经网络调用。
+## 在自己的 iPad 上使用
+
+1. 从发布页取得 `DeepSeekHarness-1.1.0-unsigned.ipa`、`SHA256SUMS` 和同一标签的项目源码。公开 IPA 面向 arm64 iPad，部署目标为 iPadOS 16.0。它需要用自己的开发团队签名后安装。
+2. 在 Mac 上用 [Xcode 为开发设备签名](https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices)。仓库提供[本地签名工具](runtime/release/README.md#签名和安装)，可以直接处理下载的 IPA。更新时保留原团队和 Bundle ID，避免删除原 App 或丢失容器数据。
+3. 打开 App 后可以直接输入。点击「放入会话」或按 ⌘↩ 把草稿放入官方编辑器，检查工作区、权限和模型后再发送。首次使用按工作台提示配置 Key，Key 只在本次进程中保留。
+
+在一台实测 iPad 上，9 次独立进程启动的原生输入框挂载中位数为 **69 毫秒**，工作台编辑器就绪为 **1.127 秒**。同一项目 Mac 版按相同工作台标准测得 **1.274 秒**。[测量方法与限制](docs/validation/native-startup-ipa.md)区分输入框布局、首次配置提示和 Linux 就绪时间。
+
+| 操作 | iPad 入口 | 外接键盘 |
+| --- | --- | --- |
+| 写草稿、恢复上次放入会话的副本 | 方框铅笔 | ⌘⇧E |
+| 选工作区、打开目录、新建或导入文本 | 文件夹 | ⌘O |
+| 保存文本，保留外部改动 | 文件编辑器 | ⌘S |
+| 运行、停止单条 Linux 命令 | 终端图标 | ⌘⇧K |
+| 保存会话、选择下次启动的 Linux 工作区、预览与许可 | 运行状态 | ⌘⇧I |
+
+工作台就绪时，空闲且空白的输入框会自动收起。「运行状态」可以设置启动时停留在原生草稿页。原生编辑器支持最多 512 KiB 的 UTF-8 文本。导入会先预览，保存时新建副本。交互终端、会话历史、插件和模型配置仍在官方工作台。
+
+## 运行方式与边界
+
+Swift 管理原生工作区、只读 Git、调用授权和模型网络请求。官方 0.2.0-rc.2 的前端和实验 Worker 在 WKWebView 中运行。无 JIT 的 QEMU 在 App 内运行 arm64 Linux，经 9P 访问同一工作区。每次启动只能绑定一个 Linux 工作区。命令运行、后台切换和插件有[兼容限制](docs/design/capability-declaration.md)。详见 [ADR 0003](docs/adr/0003-native-worker-with-project-linux.md)。
+
+无需远程 Mac 执行项目命令。App 不含模型权重。模型请求、下载依赖、访问远程 Git 等操作需要网络。请只运行可信项目和插件，先备份重要文件。此版本针对开发者自签，未通过 App Store 审核。
 
 ## 从源码构建
 
-需要 macOS、完整 Xcode 和 Node。先检查环境：
-
 ```sh
-git clone https://github.com/lvivvde/deepseek-harness-ipad.git
+git clone --branch v1.1.0-beta.1 https://github.com/lvivvde/deepseek-harness-ipad.git
 cd deepseek-harness-ipad
 make doctor
 ```
 
+按 [运行时输入](runtime/README.md) 准备依赖和 Linux 系统盘，再用 [App 构建说明](ios/HarnessApp/README.md) 编译。在 [发布指南](runtime/release/README.md) 中可以找到自建执行器、离线声明、未签名包及对应源码的核查步骤。
+
 | 命令 | 作用 |
 | --- | --- |
-| `make web` | 从固定的官方包生成 App 的网页根目录 |
-| `make app` | 构建未签名的 macOS App（用本机 Homebrew QEMU） |
-| `make ipad` | 构建 iPad App，嵌入 QEMU 执行器 |
-| `make test` | 运行全部无需设备的测试 |
-| `make check` | 检查脚本语法和空白错误 |
+| `make web` | 从固定的官方包生成网页资源 |
+| `make app` | 构建 macOS App，Linux 使用本机 Homebrew QEMU |
+| `make ipad` | 构建未签名 iPad App，嵌入准备好的执行器 |
+| `make test` | 运行无需设备的 Swift、Node 和 Python 测试 |
+| `make check` | 检查脚本语法与 Git 空白错误 |
 
-`make web` 和 `make ipad` 需要先准备依赖、Linux guest 和 QEMU 执行器，步骤见 [Linux 运行时与 App 构建输入](runtime/README.md)；签名和安装见 [App 说明](ios/HarnessApp/README.md)。完整环境准备见 [开发环境说明](docs/development.md)。
-
-## 约束
-
-项目文件操作、Git、命令、验证和受支持插件都在 iPad 本地完成；只有模型请求联网。首版限定了项目类型和插件兼容范围，见 [能力声明](docs/design/capability-declaration.md)。
-
-## 目录
-
-- `ios/HarnessApp/`：Swift 包和 App 外壳。
-- `runtime/`：网页根目录生成、App 构建、Linux guest 和执行器的构建脚本。
-- `docs/`：架构决策、设计、验收记录和研究报告。
-- `scripts/`：开发环境检查。
-
-## 后续开发
-
-新会话先读 [开发交接](docs/agents/handoff.md)。真机连接和容器读取见 [真机自动化工具](docs/validation/ipad-device-automation.md)，本机设备、签名和证据都放在忽略的 `build/`。
-
-## 参考资料
-
-- [DeepSeek Harness 官方源码](https://github.com/deepseek-ai/deepseek-harness)
-- [Apple：iPadOS 运行时安全与沙盒](https://support.apple.com/guide/security/security-of-runtime-process-sec15bfe098e/web)
-- [Apple：向注册设备分发应用](https://developer.apple.com/documentation/xcode/distributing-your-app-to-registered-devices)
+本项目自有代码采用 [MIT](LICENSE)。原生 Git 移植、QEMU、Linux 和其他上游组件分别保留其许可证。分发说明见[组件清单](docs/design/distribution-components.md)。开发接手见[交接记录](docs/agents/handoff.md)和[真机验证工具](docs/validation/ipad-device-automation.md)。

@@ -10,20 +10,26 @@ final class ProjectTools: @unchecked Sendable {
     private var files: NativeFileService!
     private var paths: NativePathSpace!
     private var search: NativeSearch!
-    private var git: NativeGitHost!
+    private let gitScripts: [(name: String, source: String)]
+    private var git: NativeGitHost?
 
     init(gateway: ProjectGateway, workspace: String, mount: String, scratch: String,
          gitScripts: [(name: String, source: String)]) throws {
         self.gateway = gateway
+        self.gitScripts = gitScripts
         try gateway.withStore { store in
             files = NativeFileService(store: store, mount: mount)
             paths = try NativePathSpace(files: files, scratch: scratch) { store.lease != nil }
             search = NativeSearch(workspace: workspace, mount: mount) { store.lease != nil }
-            git = try NativeGitHost(paths: paths, scripts: gitScripts, ceiling: "/dsh/workspace")
         }
     }
 
     // MARK: ctx.fs
+
+    func withFiles<T>(_ action: (NativeFileService) throws -> T) throws -> T {
+        do { return try gateway.withStore { _ in try action(files) } }
+        catch let error as ToolError { throw AppError(error.code) }
+    }
 
     func file(_ method: String, _ args: [String: Any]) throws -> Any {
         try gateway.withStore { _ in try fileLocked(method, args) }
@@ -102,15 +108,19 @@ final class ProjectTools: @unchecked Sendable {
 
     /// The two executables the official tools spawn natively: rg (fs-search) and git reads
     /// (workspace-changes). Anything else is not a native process.
-    func spawn(_ args: [String: Any]) -> [String: Any] {
+    func spawn(_ args: [String: Any]) throws -> [String: Any] {
         let argv = args["argv"] as? [String] ?? []
         let cwd = args["cwd"] as? String ?? ""
-        let output: ProcessOutput = gateway.withStore { _ in
+        let output: ProcessOutput = try gateway.withStore { _ in
             switch args["tool"] as? String {
             case "rg": return search.run(Array(argv.dropFirst()), cwd: cwd)
             case "git":
+                // Only projects that actually run git need a JavaScriptCore context. The store
+                // lock serializes the first load with subsequent calls.
+                let runner = try git ?? NativeGitHost(paths: paths, scripts: gitScripts, ceiling: "/dsh/workspace")
+                git = runner
                 let env = (args["env"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
-                return git.run(argv, cwd: cwd, env: env, stdin: Data(base64Encoded: args["stdin"] as? String ?? "") ?? Data())
+                return runner.run(argv, cwd: cwd, env: env, stdin: Data(base64Encoded: args["stdin"] as? String ?? "") ?? Data())
             default: return ProcessOutput(exitCode: 127, stderr: Data("spawn refused\n".utf8))
             }
         }

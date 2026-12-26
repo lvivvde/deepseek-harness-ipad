@@ -177,6 +177,7 @@ final class AppModel: ObservableObject {
         webStarted = true
         startup.mark(.web)
         page.start { [weak self] in self?.webFailure = $0 }
+        Task.detached(priority: .background) { host.registry.discardInterruptedBackups() }
         Task {
             do {
                 let remaining = try await opening.value

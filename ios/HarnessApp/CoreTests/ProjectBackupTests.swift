@@ -168,6 +168,43 @@ final class ProjectBackupTests: XCTestCase {
         XCTAssertEqual(registry.projects, [source])
     }
 
+    func testCleanupReclaimsOnlyAbandonedArchiveTreesEvenDuringBackupAndRestore() throws {
+        let previous = try launch()
+        let path = URL(fileURLWithPath: previous.registry.root)
+        let files = FileManager.default
+        let source = try previous.registry.create(name: "原项目", pluginEnabled: false)
+        try previous.openWorkspaces()
+        _ = try previous.documents(for: source.id).create("original", text: "untouched")
+        let saved = try previous.backupProject(source.id)
+        let building = path.appendingPathComponent("backups/.building-" + UUID().uuidString)
+        let restoring = path.appendingPathComponent("projects/.restore-" + UUID().uuidString)
+        let unrelated = path.appendingPathComponent("projects/.restore-something")
+        for folder in [building, restoring, unrelated] {
+            try files.createDirectory(at: folder, withIntermediateDirectories: false)
+            try Data([7]).write(to: folder.appendingPathComponent("partial"))
+        }
+        let link = path.appendingPathComponent("backups/.building-" + UUID().uuidString)
+        try files.createSymbolicLink(at: link, withDestinationURL: unrelated)
+
+        let concurrent = try ProjectRegistry(root: path.path, archiveFault: { point in
+            if point.stage == .beforeRename { previous.registry.discardInterruptedBackups() }
+        })
+        let app = AppHost(registry: concurrent, machine: AppHostTests.FakeMachine(), availability: .available, gitScripts: [])
+        try app.openWorkspaces()
+        let active = try app.backupProject(source.id)
+        let new = try concurrent.restoreBackup(from: active.url, as: "恢复")
+        XCTAssertFalse(files.fileExists(atPath: building.path))
+        XCTAssertFalse(files.fileExists(atPath: restoring.path))
+        XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: link.path), unrelated.path)
+        XCTAssertEqual(try Data(contentsOf: unrelated.appendingPathComponent("partial")), Data([7]))
+        XCTAssertEqual(try Set(concurrent.backups().map(\.id)), [saved.id, active.id])
+        let reopened = try launch()
+        try reopened.openWorkspaces()
+        for project in [new, source] {
+            XCTAssertEqual(try reopened.documents(for: project.id).read("original").text, "untouched")
+        }
+    }
+
     func testDeleteRemovesOnlyThatLocalBackupAndRetainsTheProjectAndExport() throws {
         let app = try launch()
         let p = try app.registry.create(name: "multiple", pluginEnabled: false)

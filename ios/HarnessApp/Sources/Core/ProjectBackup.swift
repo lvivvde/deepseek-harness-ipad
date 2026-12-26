@@ -75,6 +75,37 @@ extension ProjectRegistry {
         }
     }
 
+    /// One advisory lock per staging tree. A newly opened registry can reclaim
+    /// a terminated process's work, but never touches another active copy.
+    private func lockStaging(_ path: String) -> Int32 {
+        open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_EXLOCK | O_NONBLOCK | O_CLOEXEC)
+    }
+
+    private func createStaging(_ path: String) throws -> Int32 {
+        guard mkdir(path, 0o700) == 0 else { throw AppError("BACKUP_IO") }
+        let fd = lockStaging(path)
+        guard fd >= 0 else { throw AppError("BACKUP_IO") }
+        return fd
+    }
+
+    public func discardInterruptedBackups() {
+        let files = FileManager.default
+        for (path, prefix) in [(backupRoot.path, ".building-"), (root + "/projects", ".restore-")] {
+            guard let attributes = try? files.attributesOfItem(atPath: path),
+                  attributes[.type] as? FileAttributeType == .typeDirectory,
+                  let names = try? files.contentsOfDirectory(atPath: path) else { continue }
+            for name in names where name.hasPrefix(prefix) {
+                let suffix = String(name.dropFirst(prefix.count))
+                guard UUID(uuidString: suffix)?.uuidString == suffix else { continue }
+                let staging = path + "/" + name
+                let fd = lockStaging(staging)
+                guard fd >= 0 else { continue }
+                defer { close(fd) }
+                try? files.removeItem(atPath: staging)
+            }
+        }
+    }
+
     public func backups() throws -> [ProjectBackup] {
         let files = FileManager.default
         guard files.fileExists(atPath: backupRoot.path) else { return [] }
@@ -111,8 +142,8 @@ extension ProjectRegistry {
         let building = backupRoot.appendingPathComponent(".building-" + id, isDirectory: true)
         let destination = backupRoot.appendingPathComponent(id, isDirectory: true)
         try files.createDirectory(at: backupRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        guard mkdir(building.path, 0o700) == 0 else { throw AppError("BACKUP_IO") }
-        defer { try? files.removeItem(at: building) }
+        let lock = try createStaging(building.path)
+        defer { try? files.removeItem(at: building); close(lock) }
         let filename = project.name + ".dshbackup"
         let metadata = try JSONEncoder().encode(Settings(pluginEnabled: project.pluginEnabled))
         try archiveOperation {
@@ -130,8 +161,8 @@ extension ProjectRegistry {
         guard !projects.contains(where: { $0.name == name }) else { throw AppError("PROJECT_NAME_TAKEN") }
         let id = UUID().uuidString
         let temp = root + "/projects/.restore-" + id
-        guard mkdir(temp, 0o700) == 0 else { throw AppError("BACKUP_IO") }
-        defer { try? FileManager.default.removeItem(atPath: temp) }
+        let lock = try createStaging(temp)
+        defer { try? FileManager.default.removeItem(atPath: temp); close(lock) }
         let workspace = temp + "/workspace"
         let settings = try archiveOperation {
             let metadata = try WorkspaceArchive.restore(from: url, in: temp)

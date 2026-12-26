@@ -171,6 +171,14 @@ private final class WebHop: @unchecked Sendable {
             switch state {
             case .ready:
                 self.timing?.connected()
+                if self.timing != nil {
+                    // Never hold up the HTTP request for diagnostic metadata.
+                    socket.requestEstablishmentReport(queue: self.queue) { [weak self, weak socket] report in
+                        guard let self, let socket, self.connection === socket,
+                              let tls = report?.handshakes.first(where: { $0.definition == NWProtocolTLS.definition }) else { return }
+                        self.timing?.handshake(tls.handshakeDuration)
+                    }
+                }
                 self.sent = true
                 socket.stateUpdateHandler = nil
                 socket.send(content: self.request, completion: .contentProcessed { error in

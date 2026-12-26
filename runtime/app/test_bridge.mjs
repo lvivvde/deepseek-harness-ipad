@@ -521,8 +521,12 @@ test('WebFetch in an iPad conversation can read the public project revision with
   assert.equal(result.truncated, false);
 });
 
-test('WebFetch explains DNS, TLS and timeout failures without retrying or suggesting model keys', {skip: webSkip}, async () => {
-  for (const [code, hint] of [['WEB_DNS_FAILED', '域名'], ['WEB_TLS_FAILED', 'TLS'], ['WEB_FETCH_TIMEOUT', '超时']]) {
+test('WebFetch explains network failures without retrying or suggesting model keys', {skip: webSkip}, async () => {
+  for (const [code, hint] of [
+    ['WEB_DNS_FAILED', '域名'], ['WEB_TLS_FAILED', 'TLS'], ['WEB_FETCH_TIMEOUT', '超时'], ['WEB_BUSY', '请求较多'],
+    ['WEB_NETWORK_UNAVAILABLE', '网络'], ['WEB_CONNECT_FAILED', '连接'], ['WEB_READ_FAILED', '读取'],
+    ['WEB_SEND_FAILED', '发送'], ['WEB_INVALID_RESPONSE', '响应'],
+  ]) {
     const calls = [];
     const provider = webProvider(body => {
       calls.push(body.operation);

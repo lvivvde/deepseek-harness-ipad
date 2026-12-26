@@ -106,6 +106,20 @@ final class AppHostTests: XCTestCase {
                           gitScripts: Self.gitScripts(), pollInterval: 0.01)
     }
 
+    func testCancelledConnectionCheckReportsNoNetworkTimingsOrLinuxStartup() async throws {
+        let app = try host()
+        let check = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await app.checkPublicWeb()
+        }.value
+        XCTAssertEqual(check.outcome, .failed(.cancelled))
+        XCTAssertNil(check.dnsMS)
+        XCTAssertNil(check.connectionMS)
+        XCTAssertNil(check.tlsMS)
+        XCTAssertNil(check.firstByteMS)
+        XCTAssertEqual(machine.boots, 0)
+    }
+
     func testWebFetchReadsPublicProjectWithoutOpeningLinuxOrConfiguringAModel() throws {
         guard ProcessInfo.processInfo.environment["HARNESS_LIVE_WEB_FETCH"] == "1" else {
             throw XCTSkip("Set HARNESS_LIVE_WEB_FETCH=1 to fetch a public GitHub reference")

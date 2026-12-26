@@ -57,32 +57,38 @@ struct NetworkStatus: View {
             Text("GitHub 已响应，HTTP \(String(status))。未读取到主干。")
         case .failed(let code):
             Text(explanation(code)).foregroundStyle(.primary)
-            Text(code).font(.caption.monospaced()).foregroundStyle(.secondary)
+            Text(code.rawValue).font(.caption.monospaced()).foregroundStyle(.secondary)
         }
         if let dns = check.dnsMS {
             LabeledContent("DNS 解析", value: "\(dns) 毫秒").accessibilityIdentifier("network.dns")
         }
         if let connection = check.connectionMS {
             LabeledContent("建立 HTTPS 连接", value: "\(connection) 毫秒")
+                .accessibilityIdentifier("network.connection")
+        }
+        if let handshake = check.tlsMS {
+            LabeledContent("其中 TLS 握手", value: "\(handshake) 毫秒")
+                .accessibilityIdentifier("network.tls")
         }
         if let first = check.firstByteMS {
             LabeledContent("连接后等待首字节", value: "\(first) 毫秒")
+                .accessibilityIdentifier("network.firstByte")
         }
         LabeledContent("总耗时", value: "\(check.elapsedMS) 毫秒").accessibilityIdentifier("network.result")
     }
 
-    private func explanation(_ code: String) -> String {
+    private func explanation(_ code: WebCheck.Failure) -> String {
         switch code {
-        case "WEB_BLOCKED_URL": return "解析结果包含不允许访问的地址，已在连接前停止。请检查 DNS 或换一个可信网络。"
-        case "WEB_DNS_FAILED": return "无法解析 GitHub 域名，请检查网络和 DNS。"
-        case "WEB_TLS_FAILED": return "TLS 握手失败，未能建立可信的 HTTPS 连接。请检查网络和设备时间。"
-        case "WEB_NETWORK_UNAVAILABLE": return "当前网络无法到达 GitHub，请确认已联网。"
-        case "WEB_FETCH_TIMEOUT": return "网页读取超时，稍后可重新检查。"
-        case "WEB_CONNECT_FAILED": return "未能连接到 GitHub，请检查当前网络。"
-        case "WEB_BUSY": return "网页请求较多，请稍后重试。"
-        case "WEB_READ_FAILED", "WEB_SEND_FAILED": return "传输中断，请检查网络后重试。"
-        case "WEB_ABORTED": return "已取消检查"
-        default: return "未收到预期的 GitHub 响应。"
+        case .blocked: return "解析结果包含不允许访问的地址，已在连接前停止。请检查 DNS 或换一个可信网络。"
+        case .dns: return "无法解析 GitHub 域名，请检查网络和 DNS。"
+        case .tls: return "TLS 握手失败，未能建立可信的 HTTPS 连接。请检查网络和设备时间。"
+        case .offline: return "当前网络无法到达 GitHub，请确认已联网。"
+        case .timeout: return "网页读取超时，稍后可重新检查。"
+        case .connection: return "未能连接到 GitHub，请检查当前网络。"
+        case .busy: return "网页请求较多，请稍后重试。"
+        case .read, .send: return "传输中断，请检查网络后重试。"
+        case .cancelled: return "已取消检查"
+        case .invalidResponse: return "未收到预期的 GitHub 响应。"
         }
     }
 

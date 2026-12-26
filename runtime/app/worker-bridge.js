@@ -802,6 +802,8 @@ const candidateWebHints = new Map([
   ['WEB_CONNECT_FAILED', '无法连接到网站，请检查网络。'],
   ['WEB_TLS_FAILED', 'TLS 握手失败，未能建立可信的 HTTPS 连接。'],
   ['WEB_FETCH_TIMEOUT', '网页读取超时，请稍后重试。'],
+  ['WEB_BUSY', '网页请求较多，请稍后重试。'],
+  ['WEB_INVALID_RESPONSE', '未收到有效的网页响应。'],
   ['WEB_SEND_FAILED', '发送网页请求时连接中断。'],
   ['WEB_READ_FAILED', '读取网页时连接中断。'],
 ]);

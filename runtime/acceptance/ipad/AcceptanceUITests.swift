@@ -433,6 +433,50 @@ final class AcceptanceUITests: XCTestCase {
         print("HARNESS_SAFE:filesCreated=true,saved=true,reopened=true")
     }
 
+    /// Keep this test in the app's private directory. Provider pickers are checked separately.
+    func testProjectBackup() throws {
+        let app = try isolated()
+        func tap(_ id: String) {
+            let button = app.buttons[id].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10), id)
+            enabled(button)
+            button.tap()
+        }
+        tap("native.files")
+        tap("files.new")
+        let field = app.textFields["files.name"]
+        let editor = app.textViews["files.editor"]
+        field.tap()
+        field.typeText("saved.txt")
+        editor.tap()
+        editor.typeText("draft version")
+        tap("files.save")
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+        tap("files.backups")
+        tap("backup.create")
+        XCTAssertTrue(app.buttons["backup.restore"].firstMatch.waitForExistence(timeout: 10))
+        launch(app)
+        tap("native.files")
+        tap("files.backups")
+        XCTAssertTrue(app.buttons["backup.import"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["backup.export"].firstMatch.exists)
+        tap("backup.restore")
+        let name = app.textFields["backup.name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        let newName = try XCTUnwrap(name.value as? String)
+        XCTAssertFalse(newName.isEmpty)
+        tap("backup.confirm")
+        XCTAssertTrue(app.buttons["backup.confirm"].firstMatch.waitForNonExistence(timeout: 10))
+        let active = app.buttons["files.project"].firstMatch
+        XCTAssertTrue(active.waitForExistence(timeout: 10))
+        XCTAssertTrue(active.label.contains(newName))
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'saved.txt'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, "draft version")
+    }
+
     private func command(_ line: String, in app: XCUIApplication) {
         app.buttons["native.command"].firstMatch.tap()
         let field = app.textViews["command.input"]

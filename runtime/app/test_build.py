@@ -156,6 +156,16 @@ class Guards(unittest.TestCase):
         info = plistlib.loads((xcode.parent / 'Info.plist').read_bytes())
         self.assertEqual(info['NSPrincipalClass'], 'NSApplication')
 
+    def testFilesCanRecognizeWorkspaceBackupsWithoutOpeningThemAutomatically(self):
+        xcode = build.project(Path(self.temporary.name) / 'out', 'iphoneos')
+        info = plistlib.loads((xcode.parent / 'Info.plist').read_bytes())
+        types = [entry for entry in info.get('UTExportedTypeDeclarations', [])
+                 if 'dshbackup' in entry['UTTypeTagSpecification'].get('public.filename-extension', [])]
+        self.assertEqual(len(types), 1)
+        self.assertEqual(types[0]['UTTypeIdentifier'], 'org.lvivvde.harness.project-backup')
+        self.assertIn('public.data', types[0]['UTTypeConformsTo'])
+        self.assertNotIn('CFBundleDocumentTypes', info)
+
     def testGeneratedIPadProjectEmbedsTheExecutor(self):
         xcode = build.project(Path(self.temporary.name) / 'out', 'iphoneos')
         objects = plistlib.loads((xcode / 'project.pbxproj').read_bytes())['objects'].values()

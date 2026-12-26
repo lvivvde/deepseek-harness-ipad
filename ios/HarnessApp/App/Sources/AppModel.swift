@@ -254,15 +254,20 @@ final class AppModel: ObservableObject {
             guard let created = result["project"] as? [String: Any], let id = created["id"] as? String else {
                 return completion(.failure(AppError(result["error"] as? String ?? "PROJECT_REFUSED")))
             }
-            self.call(["operation": "project-open", "id": id], reportFailure: false) { reply in
-                guard let project = reply["project"] as? [String: Any], let row = ProjectRow(project), row.open else {
-                    return completion(.failure(AppError(reply["error"] as? String ?? "PROJECT_NOT_OPEN")))
-                }
-                self.projects = self.projects.filter { $0.id != id } + [row]
-                self.web?.projectOpened(project)
-                self.refresh()
-                completion(.success(id))
+            self.openWorkspace(id, completion: completion)
+        }
+    }
+
+    func openWorkspace(_ id: String, completion: @escaping @MainActor (Result<String, AppError>) -> Void) {
+        guard workspacesReady else { return completion(.failure(AppError("PROJECT_NOT_OPEN"))) }
+        call(["operation": "project-open", "id": id], reportFailure: false) { reply in
+            guard let project = reply["project"] as? [String: Any], let row = ProjectRow(project), row.open else {
+                return completion(.failure(AppError(reply["error"] as? String ?? "PROJECT_NOT_OPEN")))
             }
+            self.projects = self.projects.filter { $0.id != id } + [row]
+            self.web?.projectOpened(project)
+            self.refresh()
+            completion(.success(id))
         }
     }
 

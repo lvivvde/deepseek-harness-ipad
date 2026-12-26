@@ -239,6 +239,12 @@ def project(output, sdk, *, signing_only=False):
     }
     info.update({'LSMinimumSystemVersion': '$(MACOSX_DEPLOYMENT_TARGET)', 'NSPrincipalClass': 'NSApplication'} if mac else {
         'LSRequiresIPhoneOS': True, 'UILaunchScreen': {},
+        'UTExportedTypeDeclarations': [{
+            'UTTypeIdentifier': 'org.lvivvde.harness.project-backup',
+            'UTTypeDescription': 'DeepSeek Harness Workspace Backup',
+            'UTTypeConformsTo': ['public.data'],
+            'UTTypeTagSpecification': {'public.filename-extension': ['dshbackup']},
+        }],
         'UIApplicationSceneManifest': {'UIApplicationSupportsMultipleScenes': False},
         'UISupportedInterfaceOrientations~ipad': ['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown',
                                                   'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'],

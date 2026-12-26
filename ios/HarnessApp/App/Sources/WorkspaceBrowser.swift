@@ -10,6 +10,7 @@ struct WorkspaceBrowser: View {
     @State private var selected: String?
     @State private var folders: [ProjectDocuments.Entry] = []
     @State private var creatingProject = false
+    @State private var backupProject: ProjectRow?
     @State private var name = ""
     @State private var problem: String?
 
@@ -40,6 +41,13 @@ struct WorkspaceBrowser: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("完成") { dismiss() }.accessibilityIdentifier("files.close")
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { backupProject = current } label: {
+                        Label("工作区备份", systemImage: "externaldrive.badge.timemachine")
+                    }
+                    .accessibilityIdentifier("files.backups")
+                    .disabled(current == nil || !model.workspacesReady)
+                }
                 ToolbarItem(placement: .principal) {
                     Menu {
                         ForEach(projects) { project in
@@ -64,6 +72,15 @@ struct WorkspaceBrowser: View {
                         .font(.headline)
                     }
                     .accessibilityIdentifier("files.project")
+                }
+            }
+            .sheet(item: $backupProject) { project in
+                if let host = model.host {
+                    ProjectBackupPanel(model: model, host: host, project: project) { id in
+                        folders = []
+                        selected = id
+                        backupProject = nil
+                    }
                 }
             }
             .alert("新建工作区", isPresented: $creatingProject) {

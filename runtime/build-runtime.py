@@ -60,6 +60,9 @@ def read_tar(archive, entries, prefix='', strip=0):
             raise ValueError('Unsupported archive file type')
 
 def write_tree(entries, destination):
+    # The system image is mounted read-only. Node ships many architecture
+    # directories with identical headers. Retain every path and permission.
+    node_headers = {}
     # Delay symlinks until all ordinary writes finish: extraction never follows them.
     for name, (mode, data) in entries.items():
         if mode == 'hardlink' or stat.S_ISLNK(mode):
@@ -69,6 +72,11 @@ def write_tree(entries, destination):
         if stat.S_ISDIR(mode):
             path.mkdir(exist_ok=True)
         else:
+            if name.startswith('opt/node/include/') and name.endswith('.h'):
+                first = node_headers.setdefault((mode, data), path)
+                if first != path:
+                    path.hardlink_to(first)
+                    continue
             path.write_bytes(data)
         path.chmod(stat.S_IMODE(mode))
     for name, (mode, data) in entries.items():
@@ -137,7 +145,10 @@ def modules(inputs, lock, unsquashfs):
 def make_disk(mke2fs, tree, disk, size_mib, label):
     with disk.open('xb') as stream:
         stream.truncate(size_mib * 1024 * 1024)
-    subprocess.run([mke2fs, '-q', '-t', 'ext4', '-F', '-L', label, '-m', '0',
+    # Below 512 MiB mke2fs can switch to four times as many inodes per MiB.
+    # Keep the system image's previous density. Leave writable seed defaults alone.
+    density = ['-i', '16384'] if label == 'HARNESS_SYSTEM' else []
+    subprocess.run([mke2fs, '-q', '-t', 'ext4', '-F', '-L', label, '-m', '0', *density,
                     '-E', 'root_owner=0:0,lazy_itable_init=0,lazy_journal_init=0',
                     '-d', str(tree), str(disk)], check=True)
 

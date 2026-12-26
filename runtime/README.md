@@ -17,7 +17,7 @@ make web
 
 ## 构建 Linux
 
-`inputs.lock.json` 锁定 Debian 快照 `20261003T000000Z` 的 136 个软件包、Alpine 内核、modloop 和 Node 24.21.0。工作台已包含 Harness，系统盘只单独补入锁定的 pnpm 包，移除了旧的 `/opt/harness`。系统盘从 1,024 MiB 减到 512 MiB。
+`inputs.lock.json` 锁定 Debian 快照 `20261003T000000Z` 的 136 个软件包、Alpine 内核、modloop 和 Node 24.21.0。工作台已包含 Harness，系统盘只单独补入锁定的 pnpm 包，移除了旧的 `/opt/harness`。公开 Beta 3 的只读系统盘为 512 MiB。开发分支让内容与权限相同的 Node 头文件共享磁盘空间，保留全部路径。下方命令明确指定 448 MiB，不改变旧构建命令的默认容量。更新已有构建时要重新生成系统盘和 guest，再打包 App。
 
 从 Beta 2 更新时需重新准备 Linux 输入、系统盘、启动文件和开源声明。新增的 `libc-bin` 与 `libc6` 版本一致，提供 `C.UTF-8` 字符数据。构建会检查 `/usr/lib/locale/C.utf8/LC_CTYPE`。在真机交互终端运行 `locale charmap` 应显示 `UTF-8`，再用拼音选字和退格验证行编辑。验收步骤见[键盘和中文输入法](../docs/validation/issue23-keyboard.md)。
 
@@ -28,10 +28,11 @@ python3 runtime/prepare-inputs.py build/inputs
 python3 runtime/build-runtime.py --inputs build/inputs --lock runtime/inputs.lock.json \
     --pnpm-archive build/sources/cache/pnpm.tgz --output build/system \
     --mke2fs /usr/sbin/mke2fs --unsquashfs /usr/bin/unsquashfs \
-    --system-mib 512 --user-mib 8 --memory-mib 2048
+    --system-mib 448 --user-mib 8 --memory-mib 2048
 python3 runtime/prepare-guest.py --runtime build/system \
     --modloop build/inputs/modloop-virt --out build/guest
 /usr/sbin/e2fsck -fn build/guest/system.raw
+/usr/sbin/dumpe2fs -h build/guest/system.raw
 ```
 
 把 `build/guest` 拷回 Mac 的同名目录。生成开源声明和审计时也需要原始 `build/inputs`。不同机器可从已核验缓存重新取得。保留收据，避免把整个 Linux 构建目录打包。

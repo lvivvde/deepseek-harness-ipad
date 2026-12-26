@@ -20,6 +20,32 @@ final class WorkspaceStoreTests: XCTestCase {
     func store() throws -> WorkspaceStore { try WorkspaceStore(workspace: workspace, state: state) }
     func p(_ text: String) -> RelativePath { RelativePath(text) }
 
+    func testReopenDetectsExternalChangesWithAndWithoutNestedTemporaryFiles() throws {
+        for withTemporary in [false, true] {
+            let before = try store()
+            let old = before.generation
+            let names = ["notes.md", "src/app.js", "src/extra.txt"]
+            try put("notes.md", withTemporary ? "changed-again" : "changed")
+            try put("src/app.js", withTemporary ? "again" : "new")
+            if withTemporary {
+                try FileManager.default.removeItem(atPath: workspace + "/src/extra.txt")
+                try put("src/.dsh-tmp-interrupted", "not project content")
+            } else {
+                try put("src/extra.txt", "another file")
+            }
+            let reopened = try store()
+            XCTAssertEqual(reopened.recovery.externalChanges, names.map(p))
+            XCTAssertEqual(reopened.generation, old + 1)
+            XCTAssertEqual(reopened.recovery.quarantined.count, withTemporary ? 1 : 0)
+            XCTAssertNil(disk("src/.dsh-tmp-interrupted"))
+            XCTAssertEqual(try reopened.audit(), [])
+            let again = try store()
+            XCTAssertTrue(again.recovery.externalChanges.isEmpty)
+            XCTAssertTrue(again.recovery.quarantined.isEmpty)
+            XCTAssertEqual(again.generation, old + 1)
+        }
+    }
+
     func testNativeWriteIsDurableAcrossReopen() throws {
         let first = try store()
         guard case .read(let text, let version) = try first.nativeRead(p("notes.md")) else { return XCTFail("read") }

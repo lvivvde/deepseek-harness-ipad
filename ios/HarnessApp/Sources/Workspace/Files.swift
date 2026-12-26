@@ -129,10 +129,11 @@ public final class WorkspaceFiles {
     public func fingerprint(_ path: RelativePath) throws -> String? {
         guard let (directory, name) = try openParent(path, create: false) else { return nil }
         defer { close(directory) }
-        return fingerprint(directory: directory, name: name)
+        var buffer: [UInt8] = []
+        return fingerprint(directory: directory, name: name, buffer: &buffer)
     }
 
-    func fingerprint(directory: Int32, name: [UInt8]) -> String? {
+    private func fingerprint(directory: Int32, name: [UInt8], buffer: inout [UInt8]) -> String? {
         var status = stat()
         if withCName(name, { fstatat(directory, $0, &status, AT_SYMLINK_NOFOLLOW) }) != 0 {
             if errno == ENOENT { return nil }
@@ -155,7 +156,7 @@ public final class WorkspaceFiles {
             var opened = stat()
             guard fstat(descriptor, &opened) == 0, opened.st_mode & S_IFMT == S_IFREG else { return "S:raced:\(mode)" }
             var hasher = SHA256()
-            var buffer = [UInt8](repeating: 0, count: 1 << 16)
+            if buffer.isEmpty { buffer = [UInt8](repeating: 0, count: 1 << 16) }
             while true {
                 let count = buffer.withUnsafeMutableBytes { read(descriptor, $0.baseAddress!, $0.count) }
                 if count < 0 { if errno == EINTR { continue }; return "U:\(errno)" }
@@ -195,31 +196,34 @@ public final class WorkspaceFiles {
 
     /// Every non-directory entry (files, symlinks including symlinked directories, special files),
     /// keyed by exact bytes. Empty directories and the store's own temporaries are not tracked.
-    public func scan() throws -> [RelativePath: String] { try walk().found }
+    public func scan() throws -> [RelativePath: String] { try inventory().found }
 
     /// Store temporaries left anywhere in the workspace by an interrupted write.
-    public func temporaries() throws -> [RelativePath] { try walk().temporaries.sorted() }
+    public func temporaries() throws -> [RelativePath] { try inventory().temporaries.sorted() }
 
-    private func walk() throws -> (found: [RelativePath: String], temporaries: [RelativePath]) {
+    /// Both results belong to the same directory walk. Do not reuse them across writes.
+    func inventory() throws -> (found: [RelativePath: String], temporaries: [RelativePath]) {
         var found: [RelativePath: String] = [:], temporaries: [RelativePath] = []
         let directory = try openDirectory(root)
         defer { close(directory) }
-        try walk(directory, RelativePath(bytes: []), &found, &temporaries)
+        // Each traversal owns one scratch buffer, even with concurrent readers.
+        var buffer: [UInt8] = []
+        try walk(directory, RelativePath(bytes: []), &found, &temporaries, &buffer)
         return (found, temporaries)
     }
 
     private func walk(_ directory: Int32, _ prefix: RelativePath, _ found: inout [RelativePath: String],
-                      _ temporaries: inout [RelativePath]) throws {
+                      _ temporaries: inout [RelativePath], _ buffer: inout [UInt8]) throws {
         for name in try names(directory) {
             let path = prefix.appending(name)
             if name.starts(with: Self.temporaryPrefix) { temporaries.append(path); continue }
             if prefix.bytes.isEmpty && Self.reservedRootNames.contains(name) { continue }
-            guard let fingerprint = fingerprint(directory: directory, name: name) else { continue }
+            guard let fingerprint = fingerprint(directory: directory, name: name, buffer: &buffer) else { continue }
             if fingerprint != "D" { found[path] = fingerprint; continue }
             let child = withCName(name) { openat(directory, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
             if child < 0 { found[path] = "U:\(errno)"; continue }
             defer { close(child) }
-            try walk(child, path, &found, &temporaries)
+            try walk(child, path, &found, &temporaries, &buffer)
         }
     }
 

@@ -342,9 +342,9 @@ public final class WorkspaceStore {
         recovery.unknownToolCalls = state.tools.filter { $0.outcome == Self.unknownOutcome }.map(\.id)
         recovery.intents = try resolveIntents()
         try reconcileDrafts()
-        try sweepTemporaries()
+        let unchanged = try sweepTemporaries()
         if state.lease == nil {
-            recovery.externalChanges = try reconcileWorkspace(origin: "recovered")
+            recovery.externalChanges = try reconcileWorkspace(origin: "recovered", disk: unchanged ?? files.scan())
             recovery.rebasedDrafts = try rebaseHeldDrafts()
         }
     }
@@ -408,32 +408,38 @@ public final class WorkspaceStore {
         }
     }
 
-    private func sweepTemporaries() throws {
+    /// A clean sweep has already fingerprinted every file. If anything moved
+    /// out of the workspace, reconcile against a fresh walk after quarantine.
+    private func sweepTemporaries() throws -> [RelativePath: String]? {
         for directory in [stateDirectory, session] {
             for name in try FileManager.default.contentsOfDirectory(atPath: directory)
             where name.utf8.starts(with: WorkspaceFiles.temporaryPrefix) {
                 recovery.quarantined.append(try quarantine.move(directory + "/" + name, label: name))
             }
         }
-        for path in try files.temporaries() {
+        let inventory = try files.inventory()
+        if inventory.temporaries.isEmpty { return inventory.found }
+        for path in inventory.temporaries.sorted() {
             let kept = quarantinePath(path)
             try files.moveOut(path, to: quarantine.directory + "/" + kept)
             recovery.quarantined.append(kept)
         }
+        return nil
     }
 
     /// Records every difference between the disk and the committed versions as one generation.
     @discardableResult
-    private func reconcileWorkspace(origin: String) throws -> [RelativePath] {
-        let changed = try differences()
+    private func reconcileWorkspace(origin: String, disk: [RelativePath: String]) throws -> [RelativePath] {
+        let changed = differences(in: disk)
         if !changed.isEmpty { try record(.commit(generation: state.generation + 1, origin: origin, paths: changed, intent: nil)) }
         return changed.map(\.path)
     }
 
-    private func differences() throws -> [PathVersion] {
-        let scanned = try files.scan()
-        return Set(scanned.keys).union(state.versions.keys).sorted()
+    private func differences(in scanned: [RelativePath: String]) -> [PathVersion] {
+        // Only changed paths enter the journal, in stable byte order.
+        return Set(scanned.keys).union(state.versions.keys)
             .filter { scanned[$0] != state.versions[$0]?.fingerprint }
+            .sorted()
             .map { PathVersion(path: $0, fingerprint: scanned[$0]) }
     }
 
@@ -559,7 +565,7 @@ public final class WorkspaceStore {
     public func acquireLease(_ operation: String) throws -> LeaseResult {
         if let lease = state.lease { return .busy(lease) }
         try resolveIntents()
-        try reconcileWorkspace(origin: "external")
+        try reconcileWorkspace(origin: "external", disk: files.scan())
         let lease = Lease(fence: state.fence + 1, epoch: state.epoch, operation: operation, state: .active)
         try record(.leaseGrant(lease))
         return .granted(lease)
@@ -574,7 +580,7 @@ public final class WorkspaceStore {
     /// rebases held drafts. Returns nil when `fence` is not the current lease.
     public func releaseLease(fence: Int, reason: LeaseRelease.Reason) throws -> LeaseRelease? {
         guard state.lease?.fence == fence else { return nil }
-        let changed = try differences()
+        let changed = try differences(in: files.scan())
         let next = changed.isEmpty ? state.generation : state.generation + 1
         try record(.leaseRelease(fence: fence, reason: reason, generation: next, paths: changed))
         return LeaseRelease(generation: next, changed: changed.map(\.path), drafts: try rebaseHeldDrafts())
@@ -641,10 +647,11 @@ public final class WorkspaceStore {
     /// Invariants that must hold after any recovery; empty means consistent.
     public func audit() throws -> [String] {
         var problems: [String] = []
+        let inventory = try files.inventory()
         if state.lease == nil {
-            for entry in try differences() { problems.append("unrecorded change: \(entry.path)") }
+            for entry in differences(in: inventory.found) { problems.append("unrecorded change: \(entry.path)") }
         }
-        for path in try files.temporaries() { problems.append("temporary in workspace: \(path)") }
+        for path in inventory.temporaries.sorted() { problems.append("temporary in workspace: \(path)") }
         for intent in state.intents.keys { problems.append("unresolved intent: \(intent)") }
         for draft in state.drafts where draft.status != .missing {
             guard let data = try? draftData(draft.id) else { problems.append("draft bytes missing: \(draft.id)"); continue }

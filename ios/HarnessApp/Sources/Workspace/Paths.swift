@@ -5,7 +5,7 @@ import Foundation
 /// A workspace-relative path compared byte for byte. Swift `String` equality is canonical
 /// equivalence, so NFC and NFD spellings of one name would collide as `String` keys; a Linux
 /// guest can create both, and the store must keep them apart.
-public struct RelativePath: Hashable, Comparable, Codable, CustomStringConvertible {
+public struct RelativePath: Hashable, Comparable, Codable, CustomStringConvertible, Sendable {
     public let bytes: [UInt8]
 
     public init(bytes: [UInt8]) { self.bytes = bytes }
@@ -61,5 +61,16 @@ public enum WorkspaceError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-func hex<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 { bytes.map { String(format: "%02x", $0) }.joined() }
+private let hexDigits = Array("0123456789abcdef".utf8)
+
+func hex<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
+    var result: [UInt8] = []
+    result.reserveCapacity(bytes.underestimatedCount * 2)
+    for byte in bytes {
+        result.append(hexDigits[Int(byte >> 4)])
+        result.append(hexDigits[Int(byte & 0x0f)])
+    }
+    return String(decoding: result, as: UTF8.self)
+}
+
 func sha256(_ data: Data) -> String { hex(SHA256.hash(data: data)) }

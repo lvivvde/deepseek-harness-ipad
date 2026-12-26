@@ -223,7 +223,7 @@ final class NativeComposer: ObservableObject {
     }
 }
 
-struct NativeStart: View {
+struct NativeStart: ViewModifier {
     @ObservedObject var model: AppModel
     @ObservedObject var composer: NativeComposer
     @Binding var showingStatus: Bool
@@ -236,8 +236,8 @@ struct NativeStart: View {
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     private let accent = Color(red: 0.24, green: 0.43, blue: 0.98)
 
-    var body: some View {
-        ZStack(alignment: .bottomTrailing) {
+    func body(content: Content) -> some View {
+        content.overlay {
             if composer.visible {
                 GeometryReader { proxy in
                     VStack(spacing: 0) {
@@ -259,30 +259,22 @@ struct NativeStart: View {
                     .background(Color(uiColor: .systemBackground).ignoresSafeArea())
                 }
                 .transition(.opacity)
-            } else if model.previewURL == nil && !model.dockedKeyboard {
-                HStack(spacing: 6) {
-                    Button { composer.show() } label: {
-                        Image(systemName: composer.text.isEmpty ? "square.and.pencil" : "pencil.and.list.clipboard")
-                            .overlay(alignment: .topTrailing) {
-                                if !composer.text.isEmpty { Circle().fill(accent).frame(width: 7, height: 7).offset(x: 4, y: -3) }
-                            }
-                    }
-                    .accessibilityLabel("原生草稿")
-                    .accessibilityIdentifier("native.compose")
-                    .keyboardShortcut("e", modifiers: [.command, .shift])
-                    recovery
-                    files
-                    command
-                    status
-                }
-                .buttonStyle(UtilityButtonStyle())
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(.primary.opacity(0.08)))
-                .padding(.trailing, 14)
-                .padding(.bottom, 148)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        // A floating row intercepts taps on tall drafts before the keyboard
+        // opens. Give tools their own space without replacing the WebView.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !composer.visible && model.previewURL == nil && !model.dockedKeyboard {
+                ViewThatFits(in: .horizontal) {
+                    tools.labelStyle(.titleAndIcon).fixedSize()
+                    tools.labelStyle(.iconOnly)
+                }
+                .buttonStyle(UtilityButtonStyle())
+                .frame(maxWidth: .infinity)
+                .background(.regularMaterial)
+                .overlay(alignment: .top) { Divider() }
+            }
+        }
         .animation(reducedMotion ? nil : .easeOut(duration: 0.16), value: composer.visible)
         .sheet(isPresented: $showingCommand) { CommandPanel(model: model) }
         .sheet(isPresented: $showingFiles) { WorkspaceBrowser(model: model) }
@@ -291,6 +283,24 @@ struct NativeStart: View {
         .onChange(of: model.workbenchReady) { ready in
             if ready && !focused && !preferNativeDraft { composer.ready() }
             if !ready { composer.show() }
+        }
+    }
+
+    private var tools: some View {
+        HStack(spacing: 16) {
+            Button { composer.show() } label: {
+                Label("草稿", systemImage: composer.text.isEmpty ? "square.and.pencil" : "pencil.and.list.clipboard")
+                    .overlay(alignment: .topTrailing) {
+                        if !composer.text.isEmpty { Circle().fill(accent).frame(width: 7, height: 7).offset(x: 4, y: -3) }
+                    }
+            }
+            .accessibilityLabel("原生草稿")
+            .accessibilityIdentifier("native.compose")
+            .keyboardShortcut("e", modifiers: [.command, .shift])
+            recovery
+            files
+            command
+            status
         }
     }
 
@@ -311,6 +321,7 @@ struct NativeStart: View {
             command.buttonStyle(UtilityButtonStyle())
             status.buttonStyle(UtilityButtonStyle())
         }
+        .labelStyle(.iconOnly)
         .padding(.horizontal, 16).padding(.vertical, 8)
     }
 
@@ -325,7 +336,7 @@ struct NativeStart: View {
     @ViewBuilder private var recovery: some View {
         if !composer.copies.isEmpty {
             Button { showingCopies = true } label: {
-                Image(systemName: "clock.arrow.circlepath")
+                Label("找回", systemImage: "clock.arrow.circlepath")
             }
             .accessibilityLabel("找回工作台草稿")
             .accessibilityIdentifier("native.recover")
@@ -333,14 +344,14 @@ struct NativeStart: View {
     }
 
     private var command: some View {
-        Button { showingCommand = true } label: { Image(systemName: "terminal") }
+        Button { showingCommand = true } label: { Label("命令", systemImage: "terminal") }
             .accessibilityLabel("运行命令")
             .accessibilityIdentifier("native.command")
             .keyboardShortcut("k", modifiers: [.command, .shift])
     }
 
     private var files: some View {
-        Button { showingFiles = true } label: { Image(systemName: "folder") }
+        Button { showingFiles = true } label: { Label("文件", systemImage: "folder") }
             .accessibilityLabel("工作区文件")
             .accessibilityIdentifier("native.files")
             .keyboardShortcut("o")
@@ -349,7 +360,7 @@ struct NativeStart: View {
     private var status: some View {
         let warning = model.needsAttention || composer.recoveryProblem != nil
         return Button { showingStatus = true } label: {
-            Image(systemName: warning ? "exclamationmark.triangle.fill" : "cpu")
+            Label("状态", systemImage: warning ? "exclamationmark.triangle.fill" : "cpu")
                 .foregroundStyle(warning ? Color.orange : Color.secondary)
         }
         .accessibilityLabel("运行状态")
@@ -464,8 +475,8 @@ struct NativeStart: View {
 
 private struct UtilityButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 16, weight: .medium))
-            .frame(width: 44, height: 44)
+        configuration.label.font(.subheadline.weight(.medium))
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.45 : 1)
     }

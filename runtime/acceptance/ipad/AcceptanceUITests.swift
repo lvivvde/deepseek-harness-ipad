@@ -117,6 +117,14 @@ final class AcceptanceUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         let margin = page.frame.maxY - settings.frame.maxY
         let keyboard = app.keyboards.firstMatch
+        func checkTools() {
+            for name in ["native.compose", "native.files", "native.command", "native.status"] {
+                let tool = app.buttons[name].firstMatch
+                XCTAssertTrue(tool.waitForExistence(timeout: 5))
+                XCTAssertTrue(tool.isHittable)
+                XCTAssertFalse(tool.frame.intersects(page.frame), "\(name) covers workbench content")
+            }
+        }
         func checkLayout() {
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
             XCTAssertTrue(editor.isHittable)
@@ -133,6 +141,7 @@ final class AcceptanceUITests: XCTestCase {
                 }
             }
         }
+        checkTools()
         editor.tap()
         checkLayout()
         let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
@@ -147,7 +156,7 @@ final class AcceptanceUITests: XCTestCase {
         // iPad's hide-keyboard key is in the bottom right of the docked keyboard.
         keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.90)).tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 5))
+        checkTools()
         editor.tap()
         checkLayout()
     }
@@ -173,6 +182,8 @@ final class AcceptanceUITests: XCTestCase {
         restartAfterEditing(app)
         let recover = app.buttons["native.recover"].firstMatch
         XCTAssertFalse(page.debugDescription.contains(message))
+        XCTAssertTrue(recover.isHittable)
+        XCTAssertFalse(recover.frame.intersects(page.frame), "Recovery must not intercept workbench taps")
         recover.tap()
         app.buttons["drafts.restore"].firstMatch.tap()
         let input = app.textViews["native.draft"]
@@ -298,6 +309,12 @@ final class AcceptanceUITests: XCTestCase {
     }
 
     func testOversizeDraftWarningWhileEditing() throws {
+        let device = XCUIDevice.shared
+        let orientation = device.orientation
+        defer {
+            if orientation.isPortrait || orientation.isLandscape { device.orientation = orientation }
+        }
+        device.orientation = .portrait
         let app = try isolated()
         _ = try seedNativeDraft(Data(repeating: 0x78, count: 65537), in: app)
         let transfer = app.buttons["native.transfer"].firstMatch
@@ -308,11 +325,29 @@ final class AcceptanceUITests: XCTestCase {
         let editor = page.textViews.firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
         editor.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         let warning = app.descendants(matching: .any)["drafts.warning"].firstMatch
         XCTAssertTrue(warning.waitForExistence(timeout: 5))
-        XCTAssertTrue(warning.isHittable)
-        XCTAssertTrue(editor.isHittable)
+        let send = page.buttons["发送消息"].firstMatch
+        func checkLayout() {
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            XCTAssertTrue(warning.isHittable)
+            XCTAssertTrue(send.isHittable)
+            XCTAssertTrue(page.frame.contains(send.frame))
+            XCTAssertLessThanOrEqual(page.frame.maxY - send.frame.maxY, 60)
+            XCTAssertLessThanOrEqual(page.frame.maxY, keyboard.frame.minY + 1)
+            XCTAssertTrue(editor.isHittable)
+        }
+        for direction in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            device.orientation = direction
+            checkLayout()
+        }
+        let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 3))
+        key.tap()
+        XCTAssertTrue((editor.value as? String)?.lowercased().contains("a") == true)
+        checkLayout()
     }
     #endif
 

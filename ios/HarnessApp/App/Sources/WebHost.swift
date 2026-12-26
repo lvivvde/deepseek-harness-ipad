@@ -273,6 +273,11 @@ extension WebHost: UIScrollViewDelegate {
           const style = document.createElement('style');
           style.id = id;
           style.textContent = `
+            /* Limit the scrollable text, leaving room for the header, controls
+               and Send even when the keyboard and a warning share a short view. */
+            [data-conversation-scroll] > [data-composer-seat]:focus-within {
+              --dsh-composer-text-max-height: clamp(48px, 100dvh - 168px, 336px);
+            }
             [data-content-phase="hero"] > [data-conversation-scroll] > [data-composer-seat]:focus-within {
               margin-block-start: auto;
             }
@@ -283,10 +288,12 @@ extension WebHost: UIScrollViewDelegate {
     }
 
     // OfficialPage already fits above the keyboard. WebKit can also pan the entire
-    // full-height page to reveal the caret at its old position. Keep the root in
-    // place, leaving the editor, history and terminal to scroll independently.
+    // full-height page to reveal the caret at its old position. After rotation
+    // the bottom inset may already be zero while a docked keyboard is visible.
+    // Leave the editor, history and terminal to scroll independently.
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView.adjustedContentInset.bottom > 0, scrollView.contentOffset.y > 0,
+        guard dockedKeyboard || scrollView.adjustedContentInset.bottom > 0,
+              scrollView.contentOffset.y > 0,
               scrollView.zoomScale == 1, !scrollView.isZooming else { return }
         scrollView.contentOffset.y = 0
     }

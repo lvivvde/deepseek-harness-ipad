@@ -49,7 +49,7 @@ struct AppView: View {
             }
         }
         #if os(iOS)
-        .overlay { NativeStart(model: model, composer: model.composer, showingStatus: $showingStatus) }
+        .modifier(NativeStart(model: model, composer: model.composer, showingStatus: $showingStatus))
         .safeAreaInset(edge: .top, spacing: 0) { WorkbenchDraftWarning(composer: model.composer) }
         #else
         .overlay(alignment: .bottomTrailing) { statusButton }

@@ -18,6 +18,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
     /// The terminal key row; the layout places it above the soft keyboard.
     private(set) var keys: TerminalKeyRow!
     var onDockedKeyboard: ((Bool) -> Void)?
+    var onWorkbenchDraft: ((String, String?) -> Void)?
     private var dockedKeyboard = false
     #endif
     private let logs: URL
@@ -63,6 +64,15 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
                                                                 injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         #endif
     }
+
+    #if os(iOS)
+    /// Only expose this bridge while local recovery is enabled.
+    func setDraftMirroring(_ enabled: Bool) {
+        let controller = view.configuration.userContentController
+        controller.removeScriptMessageHandler(forName: "workbenchDraft")
+        if enabled { controller.add(self, name: "workbenchDraft") }
+    }
+    #endif
 
     /// Loads the page once; later project opens are forwarded with `projectOpened`.
     func start(_ failed: @escaping (String) -> Void) {
@@ -197,6 +207,14 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
     /// never shown with their details. A full log rolls over to `worker-private.1.log`.
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         #if os(iOS)
+        // Never pass editor text to the diagnostics handler below.
+        if message.name == "workbenchDraft" {
+            guard trusted(message.frameInfo), let body = message.body as? [String: Any],
+                  let session = body["session"] as? String else { return }
+            if let text = body["text"] as? String { onWorkbenchDraft?(session, text) }
+            else if body["tooLarge"] as? Bool == true { onWorkbenchDraft?(session, nil) }
+            return
+        }
         if message.name == "terminalState" {
             if trusted(message.frameInfo), let state = message.body as? [String: Any] { keys.update(state) }
             return

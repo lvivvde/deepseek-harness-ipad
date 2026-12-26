@@ -126,6 +126,18 @@ export function acceptNativeDraft(runtime, root, text) {
 }
 
 export function patchComposerClient(client) {
+  // Mirror only the conversation's plain-text projection. The official store
+  // still owns the live draft and clears it on a committed send.
+  client = replaceOnce(client,
+    'bindDraftMirror: (write) => inputHub.shell(sessionId).bindMirror(write),',
+    `bindDraftMirror: (write) => inputHub.shell(sessionId).bindMirror((text) => {
+      write(text);
+      try {
+        // Avoid copying a large paste across WebKit. Swift checks the exact UTF-8 size.
+        globalThis.webkit?.messageHandlers?.workbenchDraft?.postMessage(
+          text.length > 65536 ? {session: sessionId, tooLarge: true} : {session: sessionId, text});
+      } catch { /* The optional handler can disappear as the user disables backup. */ }
+    }),`, 'workbench draft mirror');
   const anchor = 'const unregister = Eu(O$1(this.editor), this.editor.registerCommand(Mn$1,';
   return replaceOnce(client, anchor,
     'const unregister = Eu(O$1(this.editor), this.editor.registerRootListener((root, prev) => {\n'
@@ -367,7 +379,7 @@ function generate(harness, workerDependencies, scratch, out) {
     configSha256: sha256(config), harnessLockSha256: sha256(readFileSync(join(harness, 'package-lock.json'))),
     contract: packed.contract, packages: packed.packages.size,
     // Every change to the official code, listed (distribution-components.md section 3).
-    adaptations: ['relative-module-debugger-names', 'lazy-syntax-highlighting', 'release-script-blobs', 'native-composer-draft',
+    adaptations: ['relative-module-debugger-names', 'lazy-syntax-highlighting', 'release-script-blobs', 'native-composer-draft', 'workbench-draft-mirror',
       'fixed-zod-CJS-export-selection', 'WebKit-intrinsic-constructor-comparison', 'WebKit-disposal-symbols',
       'worker-hook-restore', 'worker-hook-install', 'worker-hook-fs-promises-route', 'fs-promises-copyFile', 'native-web-fetch',
       'candidate-frames-filter', 'vfs-image-lazy-xterm-entries', 'index-importmap-and-connector', 'candidate-bridge', 'model-key-hint',

@@ -3,23 +3,30 @@ import HarnessCore
 import SwiftUI
 import UIKit
 
-/// Owns only the local draft. The official editor and its session remain authoritative
-/// after a successful, user-requested handoff.
+/// The official editor owns the live conversation. Recovery always goes to
+/// the native editor first and never sends a message.
 @MainActor
 final class NativeComposer: ObservableObject {
     @Published private(set) var visible = true
     @Published private(set) var transferring = false
     @Published var notice: String?
     @Published private(set) var previous: String?
+    @Published private(set) var recovery: WorkbenchDrafts.State?
+    @Published private(set) var recoveryProblem: String?
+    var copies: [WorkbenchDrafts.Entry] { recovery?.entries ?? [] }
     @Published var text: String { didSet { if !archiving { scheduleSave() } } }
     private var archiving = false
     private let draft: NativeDraft
+    private let workbench: WorkbenchDrafts
+    private var staged: (session: String, text: String)?
+    private var delay: Task<Void, Never>?
     private let io = DispatchQueue(label: "app.native-draft", qos: .userInitiated)
     private var pending: DispatchWorkItem?
     private var engaged = false
 
     init(root: URL) {
         draft = NativeDraft(root: root)
+        workbench = WorkbenchDrafts(root: root)
         do { text = try draft.read() }
         catch {
             text = ""
@@ -29,6 +36,82 @@ final class NativeComposer: ObservableObject {
         io.async { [weak self, draft] in
             let value = try? draft.lastTransfer()
             Task { @MainActor in self?.previous = value }
+        }
+        updateCopies { try $0.read() }
+    }
+
+    /// An oversized paste is reported without its contents. Keep the latest
+    /// complete copy, even if that edit was still waiting for the debounce.
+    func record(session: String, text: String?) {
+        guard recovery?.enabled == true else { return }
+        guard let text, text.utf8.count <= WorkbenchDrafts.byteLimit else {
+            flushWorkbench()
+            updateCopies { _ in throw AppError("DRAFT_TOO_LARGE") }
+            return
+        }
+        if staged?.session != session { flushWorkbench() }
+        delay?.cancel()
+        staged = (session, text)
+        // Do not leave a submitted or explicitly erased message on disk.
+        if text.isEmpty { flushWorkbench(); return }
+        delay = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
+            self?.flushWorkbench()
+        }
+    }
+
+    private func flushWorkbench() {
+        delay?.cancel()
+        delay = nil
+        guard let staged else { return }
+        self.staged = nil
+        updateCopies { try $0.update(session: staged.session, text: staged.text) }
+    }
+
+    func setRecovery(_ enabled: Bool) {
+        if !enabled {
+            staged = nil
+            delay?.cancel()
+            delay = nil
+        }
+        updateCopies { try $0.setEnabled(enabled) }
+    }
+
+    private func updateCopies(_ edit: @escaping @Sendable (WorkbenchDrafts) throws -> WorkbenchDrafts.State) {
+        io.async { [weak self, workbench] in
+            do {
+                let state = try edit(workbench)
+                DispatchQueue.main.async { [weak self] in
+                    self?.recovery = state
+                    self?.recoveryProblem = nil
+                }
+            } catch {
+                let tooLarge = (error as? AppError)?.code == "DRAFT_TOO_LARGE"
+                DispatchQueue.main.async { [weak self] in
+                    self?.recoveryProblem = tooLarge
+                        ? "文字超过 64 KiB，工作台草稿副本未更新，请另存原文。"
+                        : "本机未能更新工作台草稿，请先另存原文。"
+                }
+            }
+        }
+    }
+
+    var canRestore: Bool { text.isEmpty && !transferring }
+
+    func discard(_ entry: WorkbenchDrafts.Entry) {
+        updateCopies { try $0.remove(entry) }
+    }
+
+    func recover(_ entry: WorkbenchDrafts.Entry) {
+        guard canRestore, copies.contains(entry) else { return }
+        text = entry.text
+        flush()
+        show()
+        // The native write above is on the same queue. Keep the copy if the
+        // write failed, and never discard a later edit from this conversation.
+        updateCopies { [draft] store in
+            guard try draft.read().utf8.elementsEqual(entry.text.utf8) else { return try store.read() }
+            return try store.remove(entry)
         }
     }
 
@@ -56,6 +139,7 @@ final class NativeComposer: ObservableObject {
     }
 
     func flush() {
+        flushWorkbench()
         guard pending != nil else { return }
         scheduleSave(immediate: true)
     }
@@ -111,10 +195,10 @@ struct NativeStart: View {
     @ObservedObject var model: AppModel
     @ObservedObject var composer: NativeComposer
     @Binding var showingStatus: Bool
-    @Environment(\.scenePhase) private var phase
     @FocusState private var focused: Bool
     @State private var showingFiles = false
     @State private var showingCommand = false
+    @State private var showingCopies = false
     @AppStorage("preferNativeDraft") private var preferNativeDraft = false
     @State private var confirmingForget = false
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
@@ -154,6 +238,7 @@ struct NativeStart: View {
                     .accessibilityLabel("原生草稿")
                     .accessibilityIdentifier("native.compose")
                     .keyboardShortcut("e", modifiers: [.command, .shift])
+                    recovery
                     files
                     command
                     status
@@ -169,12 +254,12 @@ struct NativeStart: View {
         .animation(reducedMotion ? nil : .easeOut(duration: 0.16), value: composer.visible)
         .sheet(isPresented: $showingCommand) { CommandPanel(model: model) }
         .sheet(isPresented: $showingFiles) { WorkspaceBrowser(model: model) }
+        .sheet(isPresented: $showingCopies) { WorkbenchCopies(composer: composer) }
         .onChange(of: focused) { if $0 { composer.show() } }
         .onChange(of: model.workbenchReady) { ready in
             if ready && !focused && !preferNativeDraft { composer.ready() }
             if !ready { composer.show() }
         }
-        .onChange(of: phase) { if $0 != .active { composer.flush() } }
     }
 
     private var header: some View {
@@ -189,6 +274,7 @@ struct NativeStart: View {
                 badge
             }
             Spacer()
+            recovery.buttonStyle(UtilityButtonStyle())
             files.buttonStyle(UtilityButtonStyle())
             command.buttonStyle(UtilityButtonStyle())
             status.buttonStyle(UtilityButtonStyle())
@@ -202,6 +288,16 @@ struct NativeStart: View {
             .tracking(0.6).padding(.horizontal, 5).padding(.vertical, 2)
             .foregroundStyle(Color(uiColor: .systemBackground))
             .background(Color.primary, in: RoundedRectangle(cornerRadius: 3))
+    }
+
+    @ViewBuilder private var recovery: some View {
+        if !composer.copies.isEmpty {
+            Button { showingCopies = true } label: {
+                Image(systemName: "clock.arrow.circlepath")
+            }
+            .accessibilityLabel("找回工作台草稿")
+            .accessibilityIdentifier("native.recover")
+        }
     }
 
     private var command: some View {
@@ -219,12 +315,13 @@ struct NativeStart: View {
     }
 
     private var status: some View {
-        Button { showingStatus = true } label: {
-            let warning = model.needsAttention
+        let warning = model.needsAttention || composer.recoveryProblem != nil
+        return Button { showingStatus = true } label: {
             Image(systemName: warning ? "exclamationmark.triangle.fill" : "cpu")
                 .foregroundStyle(warning ? Color.orange : Color.secondary)
         }
         .accessibilityLabel("运行状态")
+        .accessibilityValue(warning ? "需要处理" : "")
         .accessibilityIdentifier("native.status")
         .keyboardShortcut("i", modifiers: [.command, .shift])
     }
@@ -301,7 +398,7 @@ struct NativeStart: View {
 
     private var footer: some View {
         VStack(spacing: 10) {
-            if let notice = composer.notice {
+            if let notice = composer.notice ?? composer.recoveryProblem {
                 Text(notice).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             if let code = model.webFailure ?? (model.workspacesReady ? nil : model.failure) {

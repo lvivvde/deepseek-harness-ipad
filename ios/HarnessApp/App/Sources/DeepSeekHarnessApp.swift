@@ -173,6 +173,7 @@ struct StatusSheet: View {
                 } footer: {
                     Text("关闭后，工作台就绪时会自动打开。正在编辑或有本地草稿时仍会停留在草稿页。")
                 }
+                WorkbenchDraftSettings(composer: model.composer)
                 #endif
                 Section("关于本版本") {
                     LabeledContent("DeepSeek Harness", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")

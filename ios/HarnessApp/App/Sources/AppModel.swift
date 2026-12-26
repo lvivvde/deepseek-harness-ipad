@@ -1,5 +1,7 @@
 #if os(macOS)
 import AppKit
+#else
+import Combine
 #endif
 import Foundation
 import HarnessCore
@@ -59,7 +61,8 @@ final class AppModel: ObservableObject {
     // The last VM diagnostic survives a successful restart. Only current failures
     // and unresolved writers require attention in either platform's status button.
     var needsAttention: Bool {
-        sessionPhase == "BLOCKED" || boundPhase == "FAILED" || projects.contains { $0.writerUnknown }
+        sessionPhase == "BLOCKED" || (sessionPhase == "UNSAVED" && sessionFailure != nil)
+            || boundPhase == "FAILED" || projects.contains { $0.writerUnknown }
     }
     @Published private(set) var preferredProject: String?
     @Published private(set) var savingPreference = false
@@ -71,6 +74,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var webFailure: String?
     #if os(iOS)
     lazy var composer = NativeComposer(root: root)
+    private var draftObservation: AnyCancellable?
     @Published private(set) var dockedKeyboard = false
     #endif
     @Published private(set) var sessionPhase = "NOT_STARTED"
@@ -157,6 +161,12 @@ final class AppModel: ObservableObject {
         page.onEvent = { [weak self] in self?.webEvent($0) }
         #if os(iOS)
         page.onDockedKeyboard = { [weak self] in self?.dockedKeyboard = $0 }
+        page.onWorkbenchDraft = { [weak self] session, text in
+            self?.composer.record(session: session, text: text)
+        }
+        draftObservation = composer.$recovery.map { $0?.enabled == true }
+            .removeDuplicates()
+            .sink { [weak page] enabled in page?.setDraftMirroring(enabled) }
         #endif
         webStarted = true
         startup.mark(.web)
@@ -270,7 +280,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func saveSession() { web?.saveSession() }
+    func saveSession() {
+        #if os(iOS)
+        composer.flush()
+        #endif
+        web?.saveSession()
+    }
 
     /// Lists the guest's listening ports; only the bound, ready project has any.
     func scanPreviewPorts() {

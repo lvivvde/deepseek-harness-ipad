@@ -33,6 +33,16 @@ final class AcceptanceUITests: XCTestCase {
         waitForExpectations(timeout: timeout)
     }
 
+    private func revealSetting(_ element: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["完成"].firstMatch.waitForExistence(timeout: 5))
+        for _ in 0..<3 where !element.exists || !element.isHittable {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.66))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.37))
+            start.press(forDuration: 0.08, thenDragTo: end)
+        }
+        XCTAssertTrue(element.waitForExistence(timeout: 4))
+    }
+
     private func skipIntro(_ page: XCUIElement) {
         for label in ["继续", "稍后配置", "继续", "稍后配置"] {
             let button = page.buttons[label].firstMatch
@@ -84,6 +94,9 @@ final class AcceptanceUITests: XCTestCase {
         // The portrait inspector has a single narrow line for the error.
         XCTAssertTrue(hint.isHittable)
         XCTAssertEqual(hint.label, "未填密钥（设置 → 模型）")
+        launch(app)
+        XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["native.recover"].firstMatch.exists)
     }
 
     /// Use the on-screen keyboard. typeText simulates hardware input and can hide it.
@@ -137,6 +150,103 @@ final class AcceptanceUITests: XCTestCase {
         XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 5))
         editor.tap()
         checkLayout()
+    }
+
+    func testWorkbenchDraftRecovery() throws {
+        let app = try isolated()
+        let page = workbench(app)
+        let editor = page.textViews.firstMatch
+        let message = "still editing 712"
+        editor.tap()
+        editor.typeText(message)
+        XCTAssertTrue(page.debugDescription.contains(message))
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 1)
+        launch(app)
+        let recover = app.buttons["native.recover"].firstMatch
+        XCTAssertTrue(recover.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(page.debugDescription.contains(message))
+        recover.tap()
+        app.buttons["drafts.restore"].firstMatch.tap()
+        let input = app.textViews["native.draft"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertEqual(input.value as? String, message)
+        launch(app)
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertEqual(input.value as? String, message)
+        XCTAssertFalse(recover.exists)
+    }
+
+    func testWorkbenchDraftErased() throws {
+        let app = try isolated()
+        let editor = workbench(app).textViews.firstMatch
+        editor.tap()
+        editor.typeText("x")
+        Thread.sleep(forTimeInterval: 0.5)
+        editor.typeText(XCUIKeyboardKey.delete.rawValue)
+        launch(app)
+        XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["native.recover"].firstMatch.exists)
+    }
+
+    func testWorkbenchDraftRecoveryOptOut() throws {
+        let app = try isolated()
+        let page = workbench(app)
+        let editor = page.textViews.firstMatch
+        editor.tap()
+        editor.typeText("one local copy")
+        Thread.sleep(forTimeInterval: 0.6)
+        launch(app)
+        let recover = app.buttons["native.recover"].firstMatch
+        XCTAssertTrue(recover.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 15))
+        app.buttons["native.status"].firstMatch.tap()
+        let toggle = app.switches["drafts.enabled"].firstMatch
+        revealSetting(toggle, in: app)
+        // SwiftUI can expose the whole row as a switch containing the actual control.
+        let control = toggle.switches.firstMatch
+        (control.exists ? control : toggle).tap()
+        let confirm = app.buttons["关闭并删除副本"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 4))
+        confirm.tap()
+        app.buttons["完成"].firstMatch.tap()
+        XCTAssertTrue(recover.waitForNonExistence(timeout: 5))
+        launch(app)
+        XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 15))
+        skipIntro(page)
+        editor.tap()
+        editor.typeText("no new copy")
+        Thread.sleep(forTimeInterval: 0.6)
+        launch(app)
+        XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(recover.exists)
+    }
+
+    func testWorkbenchDraftDoesNotReplaceNative() throws {
+        let app = try isolated()
+        let editor = workbench(app).textViews.firstMatch
+        editor.tap()
+        editor.typeText("keep in workbench")
+        Thread.sleep(forTimeInterval: 0.6)
+        launch(app)
+        let compose = app.buttons["native.compose"].firstMatch
+        XCTAssertTrue(compose.waitForExistence(timeout: 15))
+        compose.tap()
+        let input = app.textViews["native.draft"]
+        input.tap()
+        input.typeText("keep this native draft")
+        app.buttons["native.recover"].firstMatch.tap()
+        let restore = app.buttons["drafts.restore"].firstMatch
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        XCTAssertFalse(restore.isEnabled)
+        app.buttons["drafts.delete"].firstMatch.tap()
+        app.buttons["删除这条草稿"].firstMatch.tap()
+        XCTAssertTrue(restore.waitForNonExistence(timeout: 5))
+        launch(app)
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertEqual(input.value as? String, "keep this native draft")
+        XCTAssertFalse(app.buttons["native.recover"].firstMatch.exists)
     }
 
     func testNativeDraft() throws {
@@ -271,12 +381,7 @@ final class AcceptanceUITests: XCTestCase {
         app.buttons["native.status"].firstMatch.tap()
         let notices = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == 'native.notices' OR label == '开源许可'")).firstMatch
-        for _ in 0..<3 where !notices.exists || !notices.isHittable {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.66))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.37))
-            start.press(forDuration: 0.08, thenDragTo: end)
-        }
-        XCTAssertTrue(notices.waitForExistence(timeout: 4))
+        revealSetting(notices, in: app)
         notices.tap()
         let find = app.searchFields.firstMatch
         XCTAssertTrue(find.waitForExistence(timeout: 5))

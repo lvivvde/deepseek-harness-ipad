@@ -104,6 +104,31 @@ test('native transfer writes the current editor once, without sending or overwri
   assert.equal(edits, 1);
 });
 
+test('native draft backup is optional, bounded, and cannot break the official editor', async () => {
+  const {patchComposerClient} = await import('./prepare.mjs');
+  const seam = 'bindDraftMirror: (write) => inputHub.shell(sessionId).bindMirror(write),';
+  const editor = 'const unregister = Eu(O$1(this.editor), this.editor.registerCommand(Mn$1,';
+  const source = patchComposerClient('({' + seam + '})\n// editor\n' + editor);
+  const webkit = {messageHandlers: {}};
+  const inputHub = {shell: () => ({bindMirror: callback => callback})};
+  const client = vm.runInNewContext(source.split('// editor')[0], {inputHub, webkit, sessionId: 's1'});
+  const saved = [], copies = [];
+  const type = client.bindDraftMirror(text => saved.push(text));
+  type('disabled');
+  webkit.messageHandlers.workbenchDraft = {postMessage: value => copies.push(value)};
+  const message = '你好 👋\n';
+  type(message);
+  type('x'.repeat(65537));
+  type('');
+  webkit.messageHandlers.workbenchDraft = {postMessage() { throw new Error('detached'); }};
+  type('still typing');
+  assert.deepEqual(saved, ['disabled', message, 'x'.repeat(65537), '', 'still typing']);
+  assert.deepEqual(JSON.parse(JSON.stringify(copies)), [
+    {session: 's1', text: message}, {session: 's1', tooLarge: true}, {session: 's1', text: ''},
+  ]);
+  assert.throws(() => patchComposerClient(editor), /Upstream anchor changed/);
+});
+
 test('opening a blank conversation never compiles grammars, real code still loads its language', async () => {
   const {patchFrontend} = await import('./prepare.mjs');
   const fixture = 'let z3; function Kk(){const e=Rd({themes:[Zk],langs:Bk,engine:qk});'

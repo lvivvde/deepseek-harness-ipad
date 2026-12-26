@@ -23,7 +23,7 @@ struct WorkspaceBrowser: View {
         NavigationStack(path: $folders) {
             Group {
                 if let project = current, let files = try? model.host?.documents(for: project.id) {
-                    DirectoryView(files: files, directory: "")
+                    DirectoryView(files: files, directory: "", draftProject: project.drafts > 0 ? project.name : nil)
                         .id(project.id)
                         .navigationDestination(for: ProjectDocuments.Entry.self) { folder in
                             DirectoryView(files: files, directory: folder.path)
@@ -120,6 +120,8 @@ struct WorkspaceBrowser: View {
 private struct DirectoryView: View {
     let files: ProjectDocuments
     let directory: String
+    var draftProject: String?
+    @State private var showingDrafts = false
     @State private var entries: [ProjectDocuments.Entry] = []
     @State private var loading = true
     private struct Selection: Identifiable {
@@ -136,6 +138,12 @@ private struct DirectoryView: View {
     var body: some View {
         List {
             let visible = entries.filter { filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter) }
+            if draftProject != nil && filter.isEmpty {
+                Button { showingDrafts = true } label: {
+                    Label("工作区草稿", systemImage: "doc.on.doc")
+                }
+                .accessibilityIdentifier("files.drafts")
+            }
             if let problem {
                 Text(problem).foregroundStyle(.secondary)
                 Button("重新载入") { Task { await load() } }
@@ -206,6 +214,9 @@ private struct DirectoryView: View {
                     } catch { problem = fileMessage((error as? AppError)?.code) }
                 }
             }
+        }
+        .sheet(isPresented: $showingDrafts) {
+            if let draftProject { FileDraftPanel(files: files, project: draftProject) }
         }
         .sheet(item: $editing, onDismiss: { Task { await load() } }) { item in
             DocumentEditor(files: files, directory: directory, path: item.path, name: item.name, imported: item.imported)
@@ -298,7 +309,7 @@ private struct DocumentEditor: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding()
             .navigationTitle(previewingImport ? "导入文本副本" : (creating ? "新建文本文件" : name))
-            .fileExporter(isPresented: $exporting, document: TextCopy(text: text),
+            .fileExporter(isPresented: $exporting, document: FileCopy.text(text),
                           contentType: .data, defaultFilename: name) { result in
                 if case .failure = result { exportFailed = true }
             }
@@ -360,14 +371,16 @@ private func coordinatedText(_ url: URL) throws -> String {
     return try result.get()
 }
 
-private struct TextCopy: FileDocument {
+enum FileCopy: FileDocument {
     static let readableContentTypes = [UTType.data]
-    let text: String
+    case text(String), bytes(Data)
 
-    init(text: String) { self.text = text }
     init(configuration: ReadConfiguration) throws { throw CocoaError(.fileReadUnsupportedScheme) }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: Data(text.utf8))
+        switch self {
+        case .text(let text): return FileWrapper(regularFileWithContents: Data(text.utf8))
+        case .bytes(let data): return FileWrapper(regularFileWithContents: data)
+        }
     }
 }
 

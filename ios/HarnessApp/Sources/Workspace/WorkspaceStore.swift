@@ -10,7 +10,7 @@ public struct Lease: Codable, Equatable {
 }
 
 public struct Draft: Codable, Equatable {
-    public enum Status: String, Codable {
+    public enum Status: String, Codable, Sendable {
         /// Saved while a Linux writer held the lease; rebased when the lease is released.
         case held = "DRAFT_HELD"
         /// The base version no longer matches the workspace.
@@ -274,6 +274,18 @@ public final class WorkspaceStore {
     public func draftData(_ id: String) throws -> Data {
         guard let draft = state.drafts.first(where: { $0.id == id }) else { throw WorkspaceError.io("draft", ENOENT) }
         return try WorkspaceFiles(root: drafts).readData(RelativePath(draft.id), limit: .max)
+    }
+
+    /// The same per-draft size limit as a workspace backup. Never rebase or release a writer here.
+    package func draftCopy(_ id: String) throws -> Data {
+        guard id.utf8.count == 32, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              let draft = state.drafts.first(where: { $0.id == id }),
+              draft.status == .conflict || draft.status == .recovered else {
+            throw WorkspaceError.pathRefused("DRAFT_UNAVAILABLE")
+        }
+        let data = try WorkspaceFiles(root: drafts).readData(RelativePath(id), limit: 16 << 20)
+        guard sha256(data) == draft.sha256 else { throw WorkspaceError.pathRefused("DRAFT_UNAVAILABLE") }
+        return data
     }
 
     // MARK: Journal

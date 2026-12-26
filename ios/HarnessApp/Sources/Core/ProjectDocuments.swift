@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import NativeTools
+import NativeWorkspace
 
 /// A small text editor over the same store as ctx.fs. No second copy of the workspace,
 /// absolute paths, raw filesystem writes, or last-writer-wins saves.
@@ -17,6 +18,29 @@ public struct ProjectDocuments: Sendable {
         public let path, text: String
         fileprivate let project, version: String
         public var id: String { path }
+    }
+
+    public struct FileDraft: Sendable, Identifiable {
+        public let id: String
+        public let status: Draft.Status
+        fileprivate let source: RelativePath
+        fileprivate let project: String
+
+        public var path: String { source.description }
+        public var exportName: String {
+            let prefix = "草稿-\(id.prefix(8))"
+            guard let leaf = source.components.last, let name = RelativePath(bytes: leaf).text,
+                  !name.isEmpty, !name.unicodeScalars.contains(":"),
+                  name.rangeOfCharacter(from: .controlCharacters) == nil,
+                  prefix.utf8.count + 1 + leaf.count <= 255 else { return prefix }
+            return prefix + "-" + name
+        }
+    }
+
+    public struct DraftCopy: Sendable {
+        public enum Preview: Equatable, Sendable { case text(String), binary, tooLarge }
+        public let bytes: Data
+        public let preview: Preview
     }
 
     public static let limit = 512 * 1024
@@ -45,6 +69,26 @@ public struct ProjectDocuments: Sendable {
             let (bytes, version) = try files.read(checked(path, files), limit: Self.limit)
             return try Document(path: path, text: Self.decode(bytes), project: id, version: version)
         }
+    }
+
+    /// Metadata only, newest first. A held write may still be applied by the lease owner.
+    public func fileDrafts() -> [FileDraft] {
+        let drafts = tools.gateway.withStore { $0.draftList }
+        return drafts.reversed().compactMap { draft in
+            guard draft.status == .conflict || draft.status == .recovered else { return nil }
+            return FileDraft(id: draft.id, status: draft.status, source: draft.path, project: id)
+        }
+    }
+
+    public func readDraft(_ draft: FileDraft) throws -> DraftCopy {
+        guard draft.project == id else { throw AppError("PROJECT_MISMATCH") }
+        let bytes: Data
+        do { bytes = try tools.gateway.withStore { try $0.draftCopy(draft.id) } }
+        catch WorkspaceError.pathRefused("READ_TOO_LARGE") { throw AppError("FS_TOO_LARGE") }
+        catch { throw AppError("DRAFT_UNAVAILABLE") }
+        guard bytes.count <= 64 << 10 else { return DraftCopy(bytes: bytes, preview: .tooLarge) }
+        let preview = (try? Self.decode(bytes)).map(DraftCopy.Preview.text) ?? .binary
+        return DraftCopy(bytes: bytes, preview: preview)
     }
 
     private static func decode(_ bytes: Data) throws -> String {

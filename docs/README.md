@@ -1,6 +1,6 @@
 # DeepSeek Harness for iPad 文档
 
-当前公开版本为 [1.1.0 Beta 2](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.2)。本版的网页读取、Git 与命令时限见[联网复测和发行包核对](validation/ipad-network.md)。[原生启动与 IPA 发布](https://github.com/lvivvde/deepseek-harness-ipad/pull/75)已合入主干。[第一阶段路线图](https://github.com/lvivvde/deepseek-harness-ipad/issues/15)已关闭，7 个子项完成、1 个取消。
+当前公开版本为 [1.1.0 Beta 3](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.3)。见本版[键盘与中文终端输入复测](validation/issue23-keyboard.md)和[发行包核对](validation/issue23-keyboard.md#beta-3-发行包核对)。网页读取、Git 与命令时限见 [Beta 2 联网复测](validation/ipad-network.md)。[原生启动与 IPA 发布](https://github.com/lvivvde/deepseek-harness-ipad/pull/75)已合入主干。[第一阶段路线图](https://github.com/lvivvde/deepseek-harness-ipad/issues/15)已关闭，7 个子项完成、1 个取消。
 
 ## 安装与使用
 

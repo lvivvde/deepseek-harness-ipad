@@ -2,9 +2,9 @@
 
 对应 [#23](https://github.com/lvivvde/deepseek-harness-ipad/issues/23) 中的交互项。10 月记录来自候选 App，12 月另在正式界面和 Beta 1 重签包上复测了部分场景。插件见 [插件安装验收](issue23-plugins.md)，预览与 HMR 见 [预览与 HMR 验收](issue23-preview-hmr.md)。
 
-## Beta 2 后的本地复测（2026-12-26）
+## 1.1.0 Beta 3 键盘复测（2026-12-26）
 
-复测使用 13 英寸 iPad Pro 横屏、底部停靠的拼音全键盘和独立工作区。以下改动尚未发布。历史发布包的测试记录保留在下方。
+复测使用 13 英寸 iPad Pro 横屏、底部停靠的拼音全键盘和独立工作区。真机使用包含本次修复的个人开发包 1.1.0 (3)。[Beta 3](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.3) 的公开包为 1.1.0 (4)，差异见[发行包核对](#beta-3-发行包核对)。历史发布包的测试记录保留在下方。
 
 ### 聊天输入
 
@@ -36,6 +36,14 @@
 - **真机网络**　原生读取 GitHub API、npm、Apple、example.com，均为 HTTP 200，响应内容符合预期。Linux 中 GitHub 连接有一次 TCP 超时，单次指定 HTTP/1.1 的克隆也未在 75 秒内完成。同一轮 example.com 和 Git 远程引用查询成功。在新目录使用默认协议，浅克隆公开测试库约 7 秒，`pull --ff-only` 约 6 秒，`git fsck` 和落盘 README 核对通过。未更改用户的 Git 配置。
 - **构建与包核对**　`make test` 中 Swift 193 项、JavaScript 64 项、Python 57 项通过，2 项可选联网测试跳过。单跑 npm 注册表检查共 17 项通过。Mac 上可选网页读取遇到非公网 DNS 结果，返回 `WEB_BLOCKED_URL`，保留地址检查。一次模型流式分块时序断言失败，成对重复 12 轮和后续完整回归未再出现。三份构建的工作台、系统盘与 732 条声明一致。个人 IPA 展开后 893 份文件与安装输入一致，未签名 IPA 通过分发扫描。
 - **恢复与限制**　移除本轮临时工作区并覆盖安装无诊断探针的个人开发包。正常启动后工作区核对通过，11 份会话目录内的文件与安装前逐字节一致。实机当前会话再次点按后测得侧栏空白约 3 pt。未使用实体外接键盘、浮动键盘或语音输入法。本次横竖屏切换使用模拟器。
+
+## Beta 3 发行包核对
+
+[未签名 IPA](https://github.com/lvivvde/deepseek-harness-ipad/releases/download/v1.1.0-beta.3/DeepSeekHarness-1.1.0-unsigned.ipa) 约 186 MiB，解包后约 633 MiB。安装时请使用同一标签下的[项目源码和自签工具](https://github.com/lvivvde/deepseek-harness-ipad/releases/download/v1.1.0-beta.3/DeepSeekHarness-1.1.0-project.tar.gz)及 [SHA256SUMS](https://github.com/lvivvde/deepseek-harness-ipad/releases/download/v1.1.0-beta.3/SHA256SUMS)。详见[安装和重建说明](../../runtime/release/README.md)。
+
+- 构建号升至 4。以真机个人开发包为基准，逐字节核对工作台和 Linux 的 143 个资源文件，Swift 核心源码摘要也一致。App 的 Swift 源码仅改了开源页中的发布链接。732 条声明中仅本项目的下载链接变化。
+- 在 Mac 上用自签工具核对未签名包的摘要、版本和解包结果。分发检查覆盖 4 个二进制文件、318 个工作台 VFS 包、离线声明、签名残留及个人标识。真机交互结果来自上方构建号 3 的开发包。
+- 与 Beta 2 相比，新增的 `libc-bin` 与 `libc6` 共用 glibc 源码包。四份上游源码归档内容一致，`sources.json` 更新了三份 glibc 源文件对应的二进制包列表。详见[分发组件](../design/distribution-components.md)。
 
 ## 2026 年 10 月的实现
 

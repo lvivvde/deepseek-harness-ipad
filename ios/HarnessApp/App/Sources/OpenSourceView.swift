@@ -24,7 +24,7 @@ struct OpenSourceView: View {
         List {
             Section {
                 Text("本项目是独立的 iPad 移植版。点击组件名称可离线查看许可和版权声明。")
-                Link("本版本源码与重建说明", destination: URL(string: "https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.2")!)
+                Link("本版本源码与重建说明", destination: URL(string: "https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.3")!)
             }
             if error {
                 Text("无法读取许可证清单。").foregroundStyle(.secondary)

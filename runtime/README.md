@@ -4,7 +4,7 @@
 
 ## 准备网页和测试依赖
 
-在仓库根目录操作。建议使用 Node 24 和 Python 3.11 以上版本。本次实测环境为 Node 24.20.0、Python 3.13.18、Xcode 27.2。`npm ci` 会按锁文件重建指定目录中的依赖。
+在仓库根目录操作。建议使用 Node 24 和 Python 3.11 以上版本。本次实测环境为 Node 24.20.0、Python 3.13.18、Xcode 27.3。`npm ci` 会按锁文件重建指定目录中的依赖。
 
 ```sh
 mkdir -p build/test-dependencies/harness build/worker-dependencies

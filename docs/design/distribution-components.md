@@ -1,10 +1,10 @@
 # 分发组件清单
 
-## Beta 2 后的本地构建（2026-12-26，未发布）
+## 1.1.0 Beta 3（2026-12-26）
 
 工作台仍有 318 个 VFS 包，适配增至 28 项。新增 `model-key-hint`，在打包的聊天和轨迹视图中区分本地缺少 API Key 与认证失败。只保留固定的缺失标记，继续移除服务提供方的认证错误正文。
 
-Linux 增加同一 Debian 快照的 `libc-bin`，为交互终端提供 C.UTF-8 字符数据。共 136 个 Debian 二进制包，仍对应 92 个源码包，新包复用现有 glibc 源码。两份本地 IPA 与 Mac 构建均包含 732 条离线声明。未签名 IPA 已检查二进制、签名残留与个人标识。下方 Beta 2 的归档、清单与摘要只适用于已发布版本。
+Linux 增加同一 Debian 快照的 `libc-bin`，为交互终端提供 C.UTF-8 字符数据。共 136 个 Debian 二进制包，仍对应 92 个源码包，新包复用现有 glibc 源码。[Beta 3 发布文件](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.3)对应 1.1.0 (4)，包含 732 条离线声明。已核对 140 项 guest 输入和 908 项上游源码输入。四份上游源码归档与 Beta 2 逐字节相同，`sources.json` 增补了三个 glibc 源文件与 `libc-bin` 的对应关系。项目源码、声明、安装说明和摘要随本版更新。详见[发行包核对](../validation/issue23-keyboard.md#beta-3-发行包核对)。
 
 ## 1.1.0 Beta 2（2026-12-26）
 

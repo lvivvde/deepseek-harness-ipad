@@ -35,7 +35,7 @@ GIT_SCRIPTS = ('native-git-objects.js', 'native-git-match.js', 'native-git-xdiff
 BUNDLE_ID = 'org.lvivvde.harness.candidate'
 NAME = 'DeepSeekHarness'  # not the package module's name
 VERSION = '1.1.0'
-BUILD_NUMBER = '3'
+BUILD_NUMBER = '4'
 PRODUCTS = ('HarnessCore', 'ModelGateway')
 
 

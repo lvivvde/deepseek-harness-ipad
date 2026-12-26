@@ -2,7 +2,7 @@
 
 Swift 包 `DeepSeekHarness` 和 App 外壳。架构见 [ADR 0003](../../docs/adr/0003-native-worker-with-project-linux.md)：官方 Harness 的实验 Web Worker 在 WKWebView 里运行，Swift 是项目文件、只读 Git 和模型请求的唯一权威，Linux 是项目级插件。
 
-[下载预发布 IPA](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.2)。已有未签名 IPA 时，可直接用[本地自签步骤](../../runtime/release/README.md#签名和安装)生成自己设备的安装包。
+[下载 1.1.0 Beta 3 未签名 IPA](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.3)。已有未签名 IPA 时，可直接用[本地自签步骤](../../runtime/release/README.md#签名和安装)生成自己设备的安装包。
 
 ## 结构
 
@@ -30,7 +30,7 @@ make ipad    # iPad，未签名，输出 build/app/ipad/
 HARNESS_TEST_MODULES="$PWD/build/test-dependencies/harness/node_modules" make test
 ```
 
-macOS 版用本机的 `/opt/homebrew/bin/qemu-system-aarch64` 跑 Linux，不随包分发。1.1.0 的 iPad 未签名 IPA 约 185 MiB，包内文件展开约 633 MiB，其中只读系统盘 512 MiB。`make ipad` 仅编译 App。完整 IPA 需要另传 [打包选项](../../runtime/release/README.md)。
+macOS 版用本机的 `/opt/homebrew/bin/qemu-system-aarch64` 跑 Linux，不随包分发。1.1.0 的 iPad 未签名 IPA 约 186 MiB，包内文件展开约 633 MiB，其中只读系统盘 512 MiB。`make ipad` 仅编译 App。完整 IPA 需要另传 [打包选项](../../runtime/release/README.md)。
 
 ## 签名并安装到 iPad
 
@@ -61,7 +61,8 @@ xcrun devicectl device install app --device "你的设备标识" build/app/ipad-
 - 打开工作台后是官方 Harness 界面，左侧栏有新会话、插件和工作区列表，下方输入框选模型和工作区内修改；终端、文件面板和插件管理也都在里面。
 - 第一次启动自动建好“默认工作区”（启用 Linux 插件）。在工作区选择器里点“新建文件夹”再打开，就是一个新项目。
 - API Key 在官方的首次提示或“设置 → 模型”里输入。Key 只交给 Swift、只留在内存，App 重启后重新输入。
-- Beta 2 用原生网络接口读取公开网页，用工作区里的 Linux 克隆和拉取项目。网页请求和 Git 均不携带模型 Key。遇到网页工具报错或 Git 连接中断，可查阅[联网复测与排查](../../docs/validation/ipad-network.md)，其中列出了Beta 1 与 Beta 2 的差异。
+- 底部停靠的全键盘展开时，右下角悬浮工具收起，终端辅助键有单独一行。只剩拼音快捷栏时可点「拼」再选「显示键盘」。详见[键盘与中文输入复测](../../docs/validation/issue23-keyboard.md)。
+- 从 Beta 2 起，用原生网络接口读取公开网页，用工作区里的 Linux 克隆和拉取项目。网页请求和 Git 均不携带模型 Key。遇到网页工具报错或 Git 连接中断，可查阅[联网复测与排查](../../docs/validation/ipad-network.md)，其中列出了 Beta 1 与 Beta 2 的差异。
 - 右下角的运行状态按钮（macOS 也可以用菜单“运行状态…”，⌘⇧I）打开运行状态：会话保存、Linux 状态、开发服务器预览和每个项目的能力声明。需要处理时按钮变成橙色警示。
 - 数据在 App 自己的 Application Support 下；`HARNESS_CANDIDATE_ROOT` 启动环境变量可以把数据根指到别处（只用于验证）。
 

@@ -16,6 +16,45 @@ final class ProjectBackupTests: XCTestCase {
         return AppHost(registry: registry, machine: AppHostTests.FakeMachine(), availability: .available, gitScripts: [])
     }
 
+    func testOldSessionCannotReadOrWriteASameNamedRestoreWhileTheOriginalRecordIsUnreadable() throws {
+        let app = try launch()
+        let original = try app.registry.create(name: "café", pluginEnabled: false)
+        try app.openWorkspaces()
+        let files = try app.documents(for: original.id)
+        let text = try files.create("note", text: "saved")
+        let archive = try app.backupProject(original.id)
+        _ = try files.save(text, text: "uncommitted")
+        let record = URL(fileURLWithPath: app.registry.directory(original) + "/project.json")
+        let bytes = try Data(contentsOf: record)
+        let broken = Data("unavailable".utf8)
+        try broken.write(to: record)
+
+        let registry = try ProjectRegistry(root: app.registry.root, skipUnreadableRecords: true)
+        let restored = try registry.restoreBackup(from: archive.url, as: original.name)
+        let isolated = AppHost(registry: registry, machine: AppHostTests.FakeMachine(), gitScripts: [])
+        try isolated.openWorkspaces()
+        func read(_ host: AppHost, _ mount: String) -> String? {
+            let reply = host.handle(["operation": "path", "method": "readFile", "args": ["path": mount + "/note"]])
+            return reply["value"] as? String
+        }
+        XCTAssertNil(read(isolated, original.mount))
+        XCTAssertNotEqual(restored.mount, original.mount)
+        XCTAssertEqual(read(isolated, restored.mount), Data("saved".utf8).base64EncodedString())
+        let attempt = isolated.handle(["operation": "fs", "method": "write",
+                                       "args": ["path": original.mount + "/note", "data": "eA=="]])
+        XCTAssertEqual((attempt["failure"] as? [String: Any])?["code"] as? String, "FS_NOT_FOUND")
+        XCTAssertEqual(try isolated.documents(for: restored.id).read("note").text, "saved")
+        XCTAssertEqual(try Data(contentsOf: record), broken)
+
+        try bytes.write(to: record)
+        let repaired = try launch()
+        try repaired.openWorkspaces()
+        XCTAssertEqual(repaired.registry.project(restored.id), restored)
+        XCTAssertNotEqual(repaired.registry.project(restored.id)?.name, original.name)
+        XCTAssertEqual(read(repaired, original.mount), Data("uncommitted".utf8).base64EncodedString())
+        XCTAssertEqual(read(repaired, restored.mount), Data("saved".utf8).base64EncodedString())
+    }
+
     func testSyncFailureAfterPublishKeepsOneVisibleProjectAndReportsTheUnconfirmedSave() throws {
         let app = try launch()
         let source = try app.registry.create(name: "原件", pluginEnabled: false)

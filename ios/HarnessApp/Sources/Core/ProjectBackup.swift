@@ -107,20 +107,45 @@ extension ProjectRegistry {
     }
 
     public func backups() throws -> [ProjectBackup] {
+        try backupListing().copies
+    }
+
+    /// Count each inaccessible UUID directory once and each unreadable archive
+    /// in a readable directory separately. Contents are verified at restoration.
+    public func backupListing() throws -> (copies: [ProjectBackup], unreadableCount: Int) {
         let files = FileManager.default
-        guard files.fileExists(atPath: backupRoot.path) else { return [] }
+        do {
+            let attributes = try files.attributesOfItem(atPath: backupRoot.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else { throw AppError("BACKUP_IO") }
+        } catch CocoaError.fileReadNoSuchFile {
+            return ([], 0) // The first local backup creates this directory.
+        }
         var result: [ProjectBackup] = []
+        var unreadableCount = 0
         for folder in try files.contentsOfDirectory(at: backupRoot, includingPropertiesForKeys: nil) {
             let id = folder.lastPathComponent
             guard UUID(uuidString: id) != nil else { continue }
-            let flags = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            guard flags.isDirectory == true, flags.isSymbolicLink != true else { continue }
-            let entries = try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+            guard let flags = try? folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  flags.isDirectory == true, flags.isSymbolicLink != true,
+                  let entries = try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil,
+                                                               options: .skipsHiddenFiles) else {
+                unreadableCount += 1
+                continue
+            }
+            // Enumeration can expand an ancestor alias such as /var. Keep the
+            // registry's original path so deletion can require the exact parent.
+            let parent = backupRoot.appendingPathComponent(id, isDirectory: true)
             for entry in entries where entry.pathExtension == "dshbackup" {
-                result.append(try ProjectBackup(id: id, file: entry))
+                let file = parent.appendingPathComponent(entry.lastPathComponent, isDirectory: false)
+                guard let copy = try? ProjectBackup(id: id, file: file),
+                      files.isReadableFile(atPath: file.path) else {
+                    unreadableCount += 1
+                    continue
+                }
+                result.append(copy)
             }
         }
-        return result.sorted { $0.created > $1.created }
+        return (result.sorted { $0.created > $1.created }, unreadableCount)
     }
 
     /// Delete exactly the selected local file, never a user-selected provider URL.
@@ -157,9 +182,8 @@ extension ProjectRegistry {
     /// Prepare a fresh root off the registry's visible path. Never adopt a
     /// project identifier, guest state or journal supplied by an archive.
     public func restoreBackup(from url: URL, as name: String) throws -> AppProject {
-        try Self.validate(name: name)
-        guard !projects.contains(where: { $0.name == name }) else { throw AppError("PROJECT_NAME_TAKEN") }
         let id = UUID().uuidString
+        let name = try newProjectName(name, id: id)
         let temp = root + "/projects/.restore-" + id
         let lock = try createStaging(temp)
         defer { try? FileManager.default.removeItem(atPath: temp); close(lock) }

@@ -30,7 +30,7 @@ struct WorkspaceBrowser: View {
                                 .navigationTitle(folder.name)
                         }
                 } else if model.workspacesReady && model.unreadableProjectCount > 0 {
-                    Text("无法读取工作区登记信息，原目录已保留。请先重启检查，或点备份按钮恢复为新工作区。")
+                    Text("工作区登记信息无法读取或名称冲突，原目录已保留。请先重启检查，或点备份按钮恢复为新工作区。")
                         .foregroundStyle(.secondary).padding()
                 } else if model.workspacesReady && model.openingProjects.isEmpty {
                     Text("暂无打开的工作区。可在上方菜单中重试，或点备份按钮恢复为新工作区。")
@@ -104,6 +104,10 @@ struct WorkspaceBrowser: View {
                         case .failure(let error): problem = fileMessage(error.code)
                         }
                     }
+                }
+            } message: {
+                if model.unreadableProjectCount > 0 {
+                    Text("工作区登记信息不完整或有重名。为避免旧会话指向新项目，名称会附加短标识，过长时会缩短。")
                 }
             }
             .alert("工作区创建失败", isPresented: .init(get: { problem != nil }, set: { if !$0 { problem = nil } })) {

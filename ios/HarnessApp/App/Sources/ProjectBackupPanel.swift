@@ -7,12 +7,17 @@ import UIKit
 private let archiveType = UTType(exportedAs: "org.lvivvde.harness.project-backup", conformingTo: .data)
 
 struct ProjectBackupPanel: View {
+    private enum ListingStatus: Equatable {
+        case pending, loaded(unreadableCount: Int), failed
+    }
+
     @ObservedObject var model: AppModel
     let host: AppHost
     let project: ProjectRow?
     let restored: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var copies: [ProjectBackup] = []
+    @State private var listingStatus = ListingStatus.pending
     @State private var choosing = false
     @State private var exporting: ProjectBackup?
     @State private var deleting: ProjectBackup?
@@ -69,6 +74,7 @@ struct ProjectBackupPanel: View {
                     if let notice { Text(notice).foregroundStyle(.secondary).font(.footnote) }
                     Button { create(project.id) } label: { Label("备份当前工作区", systemImage: "externaldrive.badge.plus") }
                         .accessibilityIdentifier("backup.create")
+                        .disabled(listingStatus == .failed)
                 } footer: {
                     Text("包含项目文件、隐藏文件、Git 历史和工作区文件草稿。聊天记录和输入框草稿单独保留。应用内的副本会随 App 删除，换机前请导出。")
                 }
@@ -80,8 +86,17 @@ struct ProjectBackupPanel: View {
                 .accessibilityIdentifier("backup.import")
             }
             Section("本机备份") {
-                if copies.isEmpty { Text("还没有备份").foregroundStyle(.secondary) }
-                ForEach(copies) { copy in
+                switch listingStatus {
+                case .pending: EmptyView()
+                case .failed:
+                    listingWarning("无法读取本机备份目录。仍可从「文件」恢复备份。")
+                case .loaded(let count) where count > 0:
+                    listingWarning("有 \(count) 个文件或目录无法读取，已保留原件。")
+                case .loaded:
+                    if copies.isEmpty { Text("还没有备份").foregroundStyle(.secondary) }
+                }
+                // Multiple archives can share the same local directory ID.
+                ForEach(copies, id: \.url) { copy in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(copy.name).font(.headline)
                         Text(copy.created.formatted(date: .numeric, time: .standard) + " · " +
@@ -114,11 +129,18 @@ struct ProjectBackupPanel: View {
             Button("取消", role: .cancel) {}
             Button("删除备份", role: .destructive) {
                 run("正在删除备份…", { [host] in try host.registry.deleteBackup(copy) }) { _ in
-                    copies.removeAll { $0.id == copy.id }
+                    copies.removeAll { $0.url == copy.url }
                     notice = nil
                 }
             }
         } message: { copy in Text("只删除「\(copy.name)」的这份副本。项目和已导出的文件不受影响。") }
+    }
+
+    @ViewBuilder private func listingWarning(_ message: String) -> some View {
+        Label(message, systemImage: "exclamationmark.triangle")
+            .accessibilityIdentifier("backup.listWarning")
+        Button("重新读取本机备份", action: reload)
+            .accessibilityIdentifier("backup.retry")
     }
 
     private func action(_ title: String) -> some View {
@@ -135,6 +157,9 @@ struct ProjectBackupPanel: View {
                     .accessibilityIdentifier("backup.name")
             } footer: {
                 Text("仅恢复你信任的备份。核对内容后创建独立的工作区，不会替换已有项目或执行项目中的命令。")
+                if model.unreadableProjectCount > 0 {
+                    Text("工作区登记信息不完整或有重名。为避免旧会话指向恢复的项目，名称会附加短标识，过长时会缩短。")
+                }
             }
             Section {
                 Button("恢复为新工作区") { restore(url, as: name) }
@@ -161,7 +186,10 @@ struct ProjectBackupPanel: View {
 
     private func reload() {
         guard activity == nil else { return }
-        run("读取备份…", { [host] in try host.registry.backups() }) { copies = $0 }
+        run("读取备份…", { [host] in try? host.registry.backupListing() }) { listing in
+            copies = listing?.copies ?? []
+            listingStatus = listing.map { .loaded(unreadableCount: $0.unreadableCount) } ?? .failed
+        }
     }
 
     private func create(_ id: String) {

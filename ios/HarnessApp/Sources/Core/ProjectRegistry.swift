@@ -21,10 +21,10 @@ public struct AppProject: Codable, Equatable, Sendable {
 /// the store's `state`. Native tools share one scratch directory, `<root>/scratch`.
 public final class ProjectRegistry: @unchecked Sendable {
     public let root: String
-    /// Count only. A damaged record is never used as a path or rewritten.
-    public private(set) var unreadableProjectCount = 0
     private let lock = NSLock()
     private var known: [AppProject] = []
+    private var unavailable = Set<String>()
+    private var conflictingNames = Set<String>()
     private var preference: String?
 
     let archiveFault: FaultHook?
@@ -41,7 +41,7 @@ public final class ProjectRegistry: @unchecked Sendable {
         for id in try FileManager.default.contentsOfDirectory(atPath: root + "/projects") where UUID(uuidString: id) != nil {
             guard let data = FileManager.default.contents(atPath: root + "/projects/" + id + "/project.json") else {
                 // A migration without its final record can still be resumed.
-                if skipUnreadableRecords { unreadableProjectCount += 1 }
+                unavailable.insert(id)
                 continue
             }
             do {
@@ -51,13 +51,27 @@ public final class ProjectRegistry: @unchecked Sendable {
                 known.append(project)
             } catch {
                 guard skipUnreadableRecords else { throw error }
-                unreadableProjectCount += 1
+                unavailable.insert(id)
             }
         }
+        // Worker sessions address projects by mount. Never pick a winner by
+        // directory order, including canonically equivalent Unicode names.
+        for (name, records) in Dictionary(grouping: known, by: \.name) where records.count > 1 {
+            guard skipUnreadableRecords else { throw AppError("PROJECT_RECORD_REFUSED") }
+            conflictingNames.insert(name)
+            unavailable.formUnion(records.map(\.id))
+        }
+        known.removeAll { conflictingNames.contains($0.name) }
         if let value = try? String(contentsOfFile: root + "/linux-project", encoding: .utf8),
            known.contains(where: { $0.id == value && $0.pluginEnabled }) {
             preference = value
         }
+    }
+
+    /// A damaged or ambiguous record is never routed or rewritten.
+    public var unreadableProjectCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        return unavailable.count
     }
 
     /// A stable project ID for the next launch. A missing or retired preference never blocks startup.
@@ -88,13 +102,31 @@ public final class ProjectRegistry: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }; return known.first { $0.id == id }
     }
 
-    /// Names are one visible path component: no `/`, NUL or control characters, no leading dot, at
-    /// most 64 bytes.
-    public func create(name: String, pluginEnabled: Bool) throws -> AppProject {
+    private func checkAvailable(_ name: String) throws {
+        guard !conflictingNames.contains(name), !known.contains(where: { $0.name == name }) else {
+            throw AppError("PROJECT_NAME_TAKEN")
+        }
+    }
+
+    /// A missing record may own any user-entered mount. Give a new project
+    /// a fresh visible name, stored unchanged even after the old record returns.
+    func newProjectName(_ name: String, id: String) throws -> String {
         try Self.validate(name: name)
         lock.lock(); defer { lock.unlock() }
-        guard !known.contains(where: { $0.name == name }) else { throw AppError("PROJECT_NAME_TAKEN") }
-        let project = AppProject(id: UUID().uuidString, name: name, pluginEnabled: pluginEnabled)
+        try checkAvailable(name)
+        guard !unavailable.isEmpty else { return name }
+        let suffix = "-" + id.suffix(12)
+        var stem = name
+        while stem.utf8.count + suffix.utf8.count > 64 { stem.removeLast() }
+        return (stem.isEmpty ? "项目" : stem) + suffix
+    }
+
+    public func create(name: String, pluginEnabled: Bool) throws -> AppProject {
+        let id = UUID().uuidString
+        let name = try newProjectName(name, id: id)
+        let project = AppProject(id: id, name: name, pluginEnabled: pluginEnabled)
+        lock.lock(); defer { lock.unlock() }
+        try checkAvailable(project.name)
         let base = directory(project)
         let files = FileManager.default
         // Only the workspace is exported over 9P. Its unleased reader must
@@ -111,15 +143,17 @@ public final class ProjectRegistry: @unchecked Sendable {
 
     func publishRestored(_ project: AppProject, from staging: String) throws {
         lock.lock(); defer { lock.unlock() }
-        guard !known.contains(where: { $0.name == project.name }) else { throw AppError("PROJECT_NAME_TAKEN") }
+        try checkAvailable(project.name)
         try publishArchiveDirectory(staging, to: directory(project), warning: .restored(project)) {
             known.append(project)
         }
     }
 
     static func validate(name: String) throws {
-        guard (1...64).contains(name.utf8.count), !name.hasPrefix("."), !name.contains("/"),
-              !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+        // A combining mark can make a dot or slash part of a larger Character.
+        let scalars = name.unicodeScalars
+        guard (1...64).contains(name.utf8.count), scalars.first != ".", !scalars.contains("/"),
+              !scalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
             throw AppError("PROJECT_NAME_REFUSED")
         }
     }
@@ -132,9 +166,16 @@ public final class ProjectRegistry: @unchecked Sendable {
         try Self.validate(name: name)
         lock.lock(); defer { lock.unlock() }
         guard !known.contains(where: { $0.id == id }) else { return }
-        guard !known.contains(where: { $0.name == name }) else { throw AppError("PROJECT_NAME_TAKEN") }
+        try checkAvailable(name)
         let project = AppProject(id: id, name: name, pluginEnabled: true)
         let base = directory(project)
+        // Only an unfinished migration can resume with its original mount.
+        // A damaged record, or another unknown mount, must be resolved first.
+        var record = stat()
+        guard UUID(uuidString: id) != nil, unavailable.isSubset(of: [id]),
+              lstat(base + "/project.json", &record) != 0, errno == ENOENT else {
+            throw AppError("PROJECT_RECORD_REFUSED")
+        }
         try FileManager.default.createDirectory(atPath: state(project), withIntermediateDirectories: true)
         if FileManager.default.fileExists(atPath: source) {
             guard !FileManager.default.fileExists(atPath: workspace(project)) else { throw AppError("IMPORT_WORKSPACE_EXISTS") }
@@ -144,6 +185,7 @@ public final class ProjectRegistry: @unchecked Sendable {
         guard chmod(workspace(project), 0o755) == 0 else { throw AppError("IMPORT_MOVE_FAILED") }
         try Self.durableWrite(try JSONEncoder().encode(project), to: base + "/project.json")
         known.append(project)
+        unavailable.remove(id)
     }
 
     /// The workspace store's durable replace; the record is private to the App.

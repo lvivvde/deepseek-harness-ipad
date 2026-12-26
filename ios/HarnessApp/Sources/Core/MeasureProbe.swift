@@ -620,8 +620,23 @@ public enum MeasureProbe {
         let written = host.handle(["operation": "fs", "method": "write",
                                    "args": ["path": mount + "/vite-hmr.tar", "data": fixture.base64EncodedString()]])
         guard (written["value"] as? [String: Any])?["operation"] != nil else { throw AppError("FIXTURE_REFUSED") }
+        let gateway = try host.documents(for: id).tools.gateway
         let shell = try Shell(host, "acc-preview-" + runId, mount, timing)
-        defer { shell.close() }
+        defer {
+            // The exit marker can arrive before the prompt. A read may already have released
+            // the lease, or closing may leave an unknown writer. Inspect the same project once.
+            let closed = shell.close()
+            let lease = gateway.lease
+            let unknown = lease?.state == .writerUnknown
+            record["terminal.closed"] = closed
+            record["terminal.leaseReleased"] = lease == nil
+            record["terminal.writerUnknown"] = unknown
+            if passed {
+                if !closed { record["failure"] = "TERMINAL_CLOSE_FAILED" }
+                else if lease != nil { record["failure"] = unknown ? "WRITER_UNKNOWN" : "LEASE_BUSY" }
+                passed = closed && lease == nil
+            }
+        }
         record["unpack.exitCode"] = shell.run("tar -xf vite-hmr.tar && rm vite-hmr.tar") ?? -1
         guard record["unpack.exitCode"] as? Int == 0 else { throw AppError("UNPACK_FAILED") }
         var install: Int?
@@ -629,6 +644,12 @@ public enum MeasureProbe {
         record["install.exitCode"] = install ?? -1
         write(host, phase, record)
         guard install == 0 else { throw AppError("INSTALL_FAILED") }
+        // A marker can precede the idle prompt. Let the normal read path settle the install
+        // before starting Vite so that the native HMR edits cannot become held drafts.
+        shell.waitForLeaseEnd { gateway.lease?.state == .active }
+        if let lease = gateway.lease {
+            throw AppError(lease.state == .writerUnknown ? "WRITER_UNKNOWN" : "LEASE_BUSY")
+        }
         let previewPassed = try previewServer(phase, host, mount, timing, &record)
         if phase == .previewWarm { record["preview.passed"] = previewPassed }
         guard record["service.stopped"] as? Bool == true else { throw AppError("SERVICE_STOP_FAILED") }
@@ -934,7 +955,15 @@ public enum MeasureProbe {
             return Shell.code(output, tag)
         }
 
-        func close() { _ = host.handle(["operation": "terminal-close", "terminalId": id]) }
+        @discardableResult
+        func close() -> Bool {
+            host.handle(["operation": "terminal-close", "terminalId": id])["closed"] as? Bool == true
+        }
+
+        func waitForLeaseEnd(_ active: () -> Bool) {
+            guard active() else { return }
+            _ = terminalUntil(host, id, &offset, timing) { _ in !active() }
+        }
 
         /// Writes once the project's lease is free: the user's own line may still be finishing. A terminal
         /// closed by a new Worker is reopened once; a line it was running is not resumed.

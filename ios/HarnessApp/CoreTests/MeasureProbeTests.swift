@@ -23,6 +23,9 @@ final class MeasureProbeTests: XCTestCase {
         var printed: [String: Data] = [:]
         var previewExit: Int?
         var previewPorts = [["port": 5173]]
+        var terminalCloses = true
+        var reportReleasedFence = true
+        var promptAfterOutput = false
         var rpc: GuestRPC { self }
         var exited: Bool { lock.lock(); defer { lock.unlock() }; return ended }
 
@@ -107,12 +110,13 @@ final class MeasureProbeTests: XCTestCase {
                 while true {
                     lock.lock(); let terminal = terminals[id]; let all = printed[id] ?? Data(); lock.unlock()
                     guard let terminal else { throw GuestRPCError.refused("TERMINAL_NOT_FOUND") }
-                    let releasable = terminal.fence != nil && !terminal.busy
                     let offset = min(body?["offset"] as? Int ?? 0, all.count)
+                    let busy = terminal.busy || (promptAfterOutput && offset < all.count)
+                    let releasable = terminal.fence != nil && !busy
                     if releasable || offset < all.count || Date() >= deadline {
                         return ["data": all.suffix(from: offset).base64EncodedString(), "next": all.count,
                                 "leased": terminal.fence != nil, "releasable": releasable,
-                                "activity": ["state": terminal.busy ? "busy" : "idle", "revision": 0]]
+                                "activity": ["state": busy ? "busy" : "idle", "revision": 0]]
                     }
                     Thread.sleep(forTimeInterval: 0.01)
                 }
@@ -123,9 +127,11 @@ final class MeasureProbeTests: XCTestCase {
                 terminals[id]?.fence = nil
                 return ["writerQuiescent": true]
             case "/terminal/close":
+                guard terminalCloses else { return ["closed": false] }
                 let id = body?["id"] as? String ?? ""
                 lock.lock(); let fence = terminals.removeValue(forKey: id)?.fence; lock.unlock()
-                return ["closed": true, "releasedFence": fence as Any? ?? NSNull()]
+                let released = reportReleasedFence ? fence : nil
+                return ["closed": true, "releasedFence": released as Any? ?? NSNull()]
             case "/service/start": return ["pid": 1]
             case "/service/read":
                 if let previewExit {
@@ -308,6 +314,46 @@ final class MeasureProbeTests: XCTestCase {
         XCTAssertNil(record["warmInstallMs"])
         XCTAssertEqual(try saved("preview-warm")["passed"] as? Bool, false)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/probe/measure-preview.json"))
+    }
+
+    func testWarmPreviewReportsAnUnconfirmedCloseWithoutHidingTheServiceFailure() throws {
+        let machine = ShellMachine(readyAfter: 0)
+        machine.previewExit = 127
+        machine.terminalCloses = false
+        let record = MeasureProbe.run(.previewWarm, host: try previewHost(machine), timing: timing())
+        XCTAssertEqual(record["failure"] as? String, "SERVICE_EXITED")
+        XCTAssertEqual(record["terminal.closed"] as? Bool, false)
+        XCTAssertEqual(record["terminal.leaseReleased"] as? Bool, true)
+        XCTAssertEqual(record["terminal.writerUnknown"] as? Bool, false)
+        XCTAssertEqual(try saved("preview-warm")["passed"] as? Bool, false)
+    }
+
+    func testPreviewSettlesTheInstallLeaseWhenThePromptFollowsTheExitMarker() throws {
+        let machine = ShellMachine(readyAfter: 0)
+        machine.promptAfterOutput = true
+        machine.terminalCloses = false
+        machine.previewExit = 127
+        let record = MeasureProbe.run(.preview, host: try previewHost(machine), timing: timing())
+        XCTAssertEqual(record["install.exitCode"] as? Int, 0)
+        XCTAssertEqual(record["failure"] as? String, "SERVICE_EXITED")
+        XCTAssertEqual(record["terminal.closed"] as? Bool, false)
+        XCTAssertEqual(record["terminal.leaseReleased"] as? Bool, true)
+    }
+
+    func testPreviewKeepsAnUnknownWriterWhenCloseCannotConfirmTheLeaseEnded() throws {
+        let machine = ShellMachine(readyAfter: 0)
+        machine.promptAfterOutput = true
+        machine.reportReleasedFence = false
+        let host = try previewHost(machine)
+        // A failed line goes straight to cleanup while the guest still holds the lease.
+        try Data("broken".utf8).write(to: URL(fileURLWithPath: root + "/probe/vite-hmr.tar"))
+        let record = MeasureProbe.run(.preview, host: host, timing: timing())
+        XCTAssertEqual(record["failure"] as? String, "UNPACK_FAILED")
+        XCTAssertEqual(record["terminal.closed"] as? Bool, true)
+        XCTAssertEqual(record["terminal.leaseReleased"] as? Bool, false)
+        XCTAssertEqual(record["terminal.writerUnknown"] as? Bool, true)
+        let projects = host.handle(["operation": "projects"])["projects"] as? [[String: Any]]
+        XCTAssertEqual(projects?.first?["writerUnknown"] as? Bool, true)
     }
 
     /// A project holding a clone of a bare remote, with a pre-commit hook that runs `hook`, and an edit.

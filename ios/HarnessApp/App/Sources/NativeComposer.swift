@@ -220,7 +220,7 @@ struct NativeStart: View {
 
     private var status: some View {
         Button { showingStatus = true } label: {
-            let warning = model.sessionPhase == "BLOCKED" || model.diagnostic != nil || model.projects.contains { $0.writerUnknown }
+            let warning = model.needsAttention
             Image(systemName: warning ? "exclamationmark.triangle.fill" : "cpu")
                 .foregroundStyle(warning ? Color.orange : Color.secondary)
         }

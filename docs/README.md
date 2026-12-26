@@ -1,6 +1,6 @@
 # DeepSeek Harness for iPad 文档
 
-当前公开版本为 [1.1.0 Beta 1](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1)。[原生启动与 IPA 发布](https://github.com/lvivvde/deepseek-harness-ipad/pull/75)已合入主干。[第一阶段路线图](https://github.com/lvivvde/deepseek-harness-ipad/issues/15)已关闭，7 个子项完成、1 个取消。
+当前公开版本为 [1.1.0 Beta 2](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.2)。本版的网页读取、Git 与命令时限见[联网复测和发行包核对](validation/ipad-network.md)。[原生启动与 IPA 发布](https://github.com/lvivvde/deepseek-harness-ipad/pull/75)已合入主干。[第一阶段路线图](https://github.com/lvivvde/deepseek-harness-ipad/issues/15)已关闭，7 个子项完成、1 个取消。
 
 ## 安装与使用
 
@@ -10,6 +10,7 @@
 | 写草稿、编辑文件、运行命令、切换 Linux 项目 | [App 操作与限制](../ios/HarnessApp/README.md#使用) |
 | 确认哪些操作需要 Linux、哪些插件可以安装 | [能力声明](design/capability-declaration.md)和[插件实测](validation/issue23-plugins.md) |
 | 理解启动时间、Linux 就绪时间与测试条件 | [真机测量和发布验收](validation/native-startup-ipa.md) |
+| 排查对话、网页读取和 Git 拉取问题 | [iPad 联网复测与排查](validation/ipad-network.md) |
 
 ## 开发与验证
 

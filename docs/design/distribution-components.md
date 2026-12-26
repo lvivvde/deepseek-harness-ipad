@@ -1,5 +1,11 @@
 # 分发组件清单
 
+## 1.1.0 Beta 2（2026-12-26）
+
+[Beta 2 发布文件](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.2)的构建号为 3。项目源码包含本次 Swift、Worker 与 Linux 命令时限修复。重新导出的四份上游源码归档及 `sources.json` 与 Beta 1 相同。731 条声明中只有本项目的源码下载链接更新。见[发行包核对](../validation/ipad-network.md#beta-2-发行包核对)。
+
+工作台收据增加第 27 项适配 `native-web-fetch`。`runtime/app/prepare.mjs` 在打包副本中把官方 `@deepseek-ai/dsh-web-fetch-http` 的解析与单次 GET 接到 Swift。上游继续负责公网地址判定、同源重定向、文本解码与大小限制。Swift 通过系统 Network、Security 和 CFNetwork 框架连接已检查的数值地址，不携带模型密钥或浏览器 Cookie。没有增加 npm 包或随包分发的网络库。Linux 的命令超时修正需要重建 guest。已发布的 Beta 1 文件不变。
+
 ## 1.1.0 Beta 1（2026-12-13）
 
 [发布文件](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1)包含未签名 IPA、项目源码、四份上游源码 tar、逐文件来源与摘要、重建说明、声明全文和 SHA-256。可按[安装和重建指南](../../runtime/release/README.md)自行修改、替换库和重新签名。下文旧表作为历史记录保留。

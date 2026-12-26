@@ -2,6 +2,10 @@
 
 > 对应[发布前的组件与许可审查](https://github.com/lvivvde/deepseek-harness-ipad/issues/14)。本页区分 1.1.0 的分发工程核查和 r28 的历史审查意见。
 
+## 1.1.0 Beta 2 分发工程复核（2026-12-26）
+
+本次复核覆盖[未签名 IPA](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.2)、对应源码与[安装和重建步骤](../../runtime/release/README.md)。网页请求使用系统框架，未增加随包分发的第三方依赖。四份上游源码归档和来源清单与 Beta 1 相同。原生网络实现、Worker 适配和 Linux 命令时限变更随项目源码提供。个人签名与设备资料仅用于本地核对。见[分发组件](distribution-components.md)和[核验范围](../validation/ipad-network.md#beta-2-发行包核对)。本次未取得独立法律意见。
+
 ## 1.1.0 Beta 1 分发工程复核（2026-12-13）
 
 [1.1.0 Beta 1](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1) 已发布**未签名** IPA、对应源码、许可、重建说明和校验和。个人签名包只供本机与已配对设备使用。下方 r28 的历史建议针对当时的构建方案。本次为工程核查，没有取得新的律师意见。

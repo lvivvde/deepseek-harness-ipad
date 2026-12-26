@@ -1,6 +1,6 @@
 # 开发交接
 
-最后更新于 2026-12-13（北京时间）。本文件记录当前状态、约束和资产入口。任务状态以 GitHub Issues 为准，过往过程见 Git 历史和验收记录。[旧版详细交接](https://github.com/lvivvde/deepseek-harness-ipad/blob/1290821f4f3930748df6dad84555c6e703a80d23/docs/agents/handoff.md)按当时版本保留。
+最后更新于 2026-12-26（北京时间）。本文件记录当前状态、约束和资产入口。任务状态以 GitHub Issues 为准，过往过程见 Git 历史和验收记录。[旧版详细交接](https://github.com/lvivvde/deepseek-harness-ipad/blob/1290821f4f3930748df6dad84555c6e703a80d23/docs/agents/handoff.md)按当时版本保留。
 
 ## 开始工作
 
@@ -10,6 +10,23 @@
 4. 完成后更新本文件的状态、验证和下一步；原始日志、设备、签名参数留在忽略的 `build/`，公开文档只记脱敏结果。
 
 ## 当前状态
+
+### 2026-12-26 · 1.1.0 Beta 2
+
+[公开预发布版](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.2) 使用标签 `v1.1.0-beta.2`，App 版本为 1.1.0 (3)。本次范围为联网修复、运行状态提示、公开未签名包及配套材料。完整性摘要见[发行包核对](../validation/ipad-network.md#beta-2-发行包核对)。本版沿用 Beta 1 的文件名，签名工具、校验和和 IPA 必须取自同一标签。
+
+发布核验涵盖包内文件和个人标识扫描、自签工具的解包检查、731 条离线声明与 908 项上游输入。两版的四个上游源码归档及清单一致。交付后以发布页的 10 个资产和 `SHA256SUMS` 为准。Beta 1 标签和既有执行器归档草稿保持不变。
+
+### 真机联网修复
+
+真机覆盖安装的个人开发包基于当日远端主干 `70aa1fe`，构建号沿用 2。已核对其工作台、Linux 输入和 Swift 核心与 Beta 2 一致。重建此修复需同时更新工作台、Linux 系统盘和原生 App，单独重签 Beta 1 不包含修复。详见[联网复测与排查](../validation/ipad-network.md)。
+
+- 官方 WebFetch 在旧包缺少 Node DNS。已接入 Swift 匿名网页读取，保留官方地址和重定向检查。Linux 命令遵守调用方时限，原生命令面板支持 2 分钟。当前运行正常时，历史中断记录不再触发故障图标。
+- 在 iPad 上通过真实对话读取 GitHub 主干和网页标题。隔离工作区的 DNS、Git、npm、浅克隆、超过一分钟的拉取、快进更新 30 个文件和打开 README 均通过。最终包仅再修改状态提示，在默认工作区首次查询遇到 TLS 中断，单次 HTTP/1.1 和随后的默认查询均成功。已核对工作区内容与备份一致。没有待释放的写入锁，未重放旧命令。
+- 真机已回到正常启动的工作台，隔离测试目录和运行器已移除。个人 IPA 验签通过，892 个文件与安装输入逐一相同。Mac 版构建、`make doctor`、`make check` 和指定 Harness 依赖的 `make test` 通过，310 项通过，2 项可选联网测试跳过。
+- 后续在另一网络复查 GitHub TLS 间歇中断，在能解析出公网地址的 Mac 上重跑可选 WebFetch 测试。本机该项单跑遇到非公网解析结果，按规则拒绝。独立 UI 运行器未启动，跨一分钟用例已通过真机原生命令面板验证。
+
+### Beta 1 发布历史
 
 **1.1.0 (2) 已合入主干。** 2026-12-13，[PR #75](https://github.com/lvivvde/deepseek-harness-ipad/pull/75) 通过合并提交 [`c3a2268`](https://github.com/lvivvde/deepseek-harness-ipad/commit/c3a22687923986cdf8595065968ec503ab6fb326) 进入 `main`，[主干检查](https://github.com/lvivvde/deepseek-harness-ipad/actions/runs/49026110622)通过。公开标签 [v1.1.0-beta.1](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1) 固定在 `fa1f4c7`，与该合并提交相比仅交接和验收文档有差异。
 
@@ -27,7 +44,7 @@
 
 2026-12-13 更新了安装、构建和[文档导航](../README.md)，修复 10 处指向旧原型或更名前文件的链接。关单核查保留原始范围及未验记录，清理了 8 张已关闭工单上的 9 个待办状态标签。`make doctor`、`make check` 和 305 项本地测试通过，可选联网项未重复运行。本次仅调整文档与署名，不重发 IPA。
 
-### 发布版验证
+### Beta 1 发布版验证
 
 - iPad 先显示原生草稿，Swift 在后台打开工作区，Linux 准备和官方 Worker 启动并行。空白且未交互时自动转入官方页面，可在运行状态内设置默认停留。原生操作包括草稿确认交接与手动恢复、工作区新建和切换、UTF-8 文本编辑和系统「文件」导入导出、命令与取消、下次启动绑定的 Linux 项目、离线许可页。
 - 用公开未签名包重签、解包验签、真机覆盖安装。9 次启动中位数为原生输入框挂载 69 ms、工作台编辑器就绪 1,127 ms，同一项目 Mac 版为 1,274 ms。冷启动 Linux 约 9.8 秒。Vite 预览、5 次 HMR、双向文件可见、终端、取消、故障后原生写入、DNS、Git 和 npm 通过。独立 HTTPS 探针偶有超时，重复键盘自动化也有 XCTest 等待动画超时，详见验收。
@@ -80,7 +97,7 @@
 ## 已知缺口与技术约束
 
 - 能力声明的兼容限制：同项目 Linux 命令一次一条（`ONE_COMMAND_AT_A_TIME`），命令运行中进入后台会变成写者未知，需手动释放；`git.write` 只经 shell（`SHELL_ONLY`）。见 [能力声明](../design/capability-declaration.md)。
-- 模型 shell 工具单条命令上限为 60 秒，原生「运行命令」面板为 120 秒。iPad guest 采用单核解释执行，大型仓库克隆时间和空间需单独评估。
+- 当前源码中，原生「运行命令」面板单条上限为 120 秒，模型 shell 遵守调用方给出的时限，最长 600 秒。旧版 Linux 在 60 秒处提前终止命令。iPad guest 采用单核解释执行，大型仓库克隆时间和空间需单独评估。
 - 9P 共享模式 `none` 不能建 FIFO/socket；iPad 容器大小写不敏感，工作区须显式处理同名。
 - libslirp `listen(s,1)` 在 XNU 下积压溢出会 RST。
 - 私有 `pthread_fchdir_np` 只做启动检测，符号缺失时 Linux 插件不可用。
@@ -97,6 +114,8 @@
 
 全部在忽略的 `build/`，路径相对仓库根。原始证据不可贴聊天、提交或公开。
 
+- `build/beta2-20261226/` 留存 Beta 2 发布核查。仅 `distribution/` 内清单列出的 10 个文件用于 GitHub 发布。
+- `build/ipad-network-20261226/` 留存本次联网复测和工作区备份，`signed2/` 是最终装机包。重建工作台和 guest 前的输入在 `before/`。此目录仅限本机使用。
 - `build/device-acceptance/local-settings.json`：私有签名设置（权限 600）；多设备时用 `selected-device-private.json`。
 - 清理时注意 `devicectl device copy to --remove-existing-content true` 的作用范围。此次指定 App 的 `tmp` 下单个测试子目录，命令返回错误 7000，复查发现同级的 WebKit GPU 临时目录也消失了。重启后 WebKit 自动重建该目录，网页、工作区与 Linux 状态复验通过。后续避免使用该选项清理共享父目录下的单个子目录。
 - `build/test-dependencies/harness/`、`build/worker-dependencies/`：固定官方依赖（`npm ci` 装出）。设置 `HARNESS_TEST_MODULES="$PWD/build/test-dependencies/harness/node_modules"` 后镜像构建测试不跳过。
@@ -113,5 +132,5 @@
 - 免费开发团队的 App 名额有限。用户已授权按需卸载本项目占位 App（Harness、LinuxPrototype、DeviceAcceptance runner）及后续项目 IPA，不再重复询问；不扩展为其他 App 或无关数据。
 - 设备标识、签名身份、凭据和原始日志只留 `build/`；Key 和 token 由用户在设备上输入，不从聊天取值、不替用户输入。不需要模型输出的测试用假 Key。
 - API 及 Token 消耗无需另问；外部 Git push 只用用户授权的测试远端。
-- 1.1.0 Beta 1 已按授权公开发布未签名 IPA 与对应源码。个人签名包永不上传。以后改版重新核对实际分发内容与授权范围，保留历史执行器归档草稿。
+- 1.1.0 Beta 1 和 Beta 2 的公开范围为未签名 IPA 与对应源码、声明、安装和重建说明、校验和。个人签名包永不上传。以后改版重新核对实际分发内容与授权范围，保留历史执行器归档草稿。
 - 文档与代码改动走分支和 PR，不直接推 main；每个 PR 合并另获用户同意，用 merge commit。

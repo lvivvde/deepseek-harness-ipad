@@ -34,6 +34,14 @@ function replaceOnce(text, before, after, what) {
   return text.replace(before, () => after);
 }
 
+// Only the HTTP provider needs these two Node facilities. Keep its URL checks, full
+// answer-set validation (including NAT64), redirect policy and body decoder intact.
+export function patchWebFetchProvider(source) {
+  return replaceOnce(source, '\tresolve: resolvePublicAddresses,\n\trequest: requestPinned,',
+    '\tresolve: (host, signal) => resolvePublicAddresses(host, signal, globalThis.candidateWebLookup),\n' +
+    '\trequest: (...args) => globalThis.candidateWebGet(...args),', 'WebFetch transport');
+}
+
 // The official Worker plus the App hooks; each anchor must occur exactly once.
 export function patchWorker(worker, bridge) {
   // The bridge's terminal output is the bundle's own stream PassThrough, as the official handle's is.
@@ -273,6 +281,11 @@ function generate(harness, workerDependencies, scratch, out) {
     '\tif (loader === void 0) throw new Error("Plugin metadata requires the Node module resolver");',
     '\tif (loader === void 0 && typeof globalThis.candidateResolveResource === "function") return fileURLToPath(globalThis.candidateResolveResource(specifier, parentURL));\n\tif (loader === void 0) throw new Error("Plugin metadata requires the Node module resolver");', 'dsh-app-boot'));
   workspaces.set('@deepseek-ai/dsh-app-boot', appBoot);
+  const webFetch = join(scratch, 'dsh-web-fetch-http');
+  cpSync(join(harness, 'node_modules/@deepseek-ai/dsh-web-fetch-http'), webFetch, {recursive: true});
+  const webFetchEntry = join(webFetch, 'lib/index.js');
+  writeFileSync(webFetchEntry, patchWebFetchProvider(readFileSync(webFetchEntry, 'utf8')));
+  workspaces.set('@deepseek-ai/dsh-web-fetch-http', webFetch);
   const terminal = join(scratch, 'dsh-client-ui-sidebar-terminal');
   cpSync(join(harness, 'node_modules/@deepseek-ai/dsh-client-ui-sidebar-terminal'), terminal, {recursive: true});
   const terminalEntry = join(terminal, 'lib/client.terminal.js');
@@ -323,7 +336,7 @@ function generate(harness, workerDependencies, scratch, out) {
     // Every change to the official code, listed (distribution-components.md section 3).
     adaptations: ['relative-module-debugger-names', 'lazy-syntax-highlighting', 'release-script-blobs', 'native-composer-draft',
       'fixed-zod-CJS-export-selection', 'WebKit-intrinsic-constructor-comparison', 'WebKit-disposal-symbols',
-      'worker-hook-restore', 'worker-hook-install', 'worker-hook-fs-promises-route', 'fs-promises-copyFile',
+      'worker-hook-restore', 'worker-hook-install', 'worker-hook-fs-promises-route', 'fs-promises-copyFile', 'native-web-fetch',
       'candidate-frames-filter', 'vfs-image-lazy-xterm-entries', 'index-importmap-and-connector', 'candidate-bridge',
       'session-recovery', 'profile-package-json-kept', 'native-pnpm-for-plugins', 'execa-over-worker-spawn', 'events-once', 'home-module-resolution', 'plugin-metadata-resolver', 'plugin-module-lowering', 'plugin-install-anchor', 'plugin-builtin-check', 'terminal-key-row-input'],
     unresolvedExternalRequests: packed.unresolvedExternalRequests,

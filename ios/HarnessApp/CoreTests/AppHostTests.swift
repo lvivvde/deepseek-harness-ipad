@@ -106,6 +106,42 @@ final class AppHostTests: XCTestCase {
                           gitScripts: Self.gitScripts(), pollInterval: 0.01)
     }
 
+    func testWebFetchReadsPublicProjectWithoutOpeningLinuxOrConfiguringAModel() throws {
+        guard ProcessInfo.processInfo.environment["HARNESS_LIVE_WEB_FETCH"] == "1" else {
+            throw XCTSkip("Set HARNESS_LIVE_WEB_FETCH=1 to fetch a public GitHub reference")
+        }
+        let app = try host()
+        let dns = app.handle(["operation": "web-lookup", "hostname": "api.github.com"])
+        let answers = try XCTUnwrap(dns["addresses"] as? [[String: Any]], dns["error"] as? String ?? "")
+        let url = "https://api.github.com/repos/lvivvde/deepseek-harness-ipad/git/ref/heads/main"
+        let response = app.handle(["operation": "web-get", "id": "web-test", "url": url, "addresses": answers,
+                                   "userAgent": "deepseek-harness/0.0.1"])
+        XCTAssertEqual(response["status"] as? Int, 200, response["error"] as? String ?? "")
+        let bytes = try XCTUnwrap(Data(base64Encoded: response["data"] as? String ?? "invalid"))
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        XCTAssertEqual(json["ref"] as? String, "refs/heads/main")
+        XCTAssertEqual((json["object"] as? [String: String])?["sha"]?.count, 40)
+        XCTAssertEqual(machine.boots, 0)
+    }
+
+    func testWebFetchRejectsNonPublicAndMalformedDestinationsBeforeConnecting() throws {
+        let app = try host()
+        let shared: [String: Any] = ["operation": "web-get", "id": "web-test", "url": "https://example.com/",
+                                     "userAgent": "deepseek-harness/0.0.1"]
+        for entry in ["127.0.0.1", "192.168.1.5", "198.18.1.2", "::1", "fd00::1234", "fe80::a%en0",
+                      "64:ff9b::c0a8:105", "not-an-address"] {
+            var request = shared
+            request["addresses"] = [["address": "93.184.216.34", "family": 4],
+                                    ["address": entry, "family": entry.contains(":") ? 6 : 4]]
+            XCTAssertEqual(app.handle(request)["error"] as? String, "WEB_BLOCKED_URL", entry)
+        }
+        for name in ["localhost", "device.local", ".example.com", "example..com", "example.com\0.invalid"] {
+            let reply = app.handle(["operation": "web-lookup", "hostname": name])
+            XCTAssertEqual(reply["error"] as? String, "WEB_BLOCKED_URL", name)
+        }
+        XCTAssertEqual(machine.boots, 0)
+    }
+
     static func gitScripts() throws -> [(name: String, source: String)] {
         let web = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../runtime/native-git").standardized

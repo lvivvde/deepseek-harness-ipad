@@ -77,8 +77,14 @@ public final class ProjectRegistry: @unchecked Sendable {
         guard !known.contains(where: { $0.name == name }) else { throw AppError("PROJECT_NAME_TAKEN") }
         let project = AppProject(id: UUID().uuidString, name: name, pluginEnabled: pluginEnabled)
         let base = directory(project)
-        try FileManager.default.createDirectory(atPath: workspace(project), withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(atPath: state(project), withIntermediateDirectories: true)
+        let files = FileManager.default
+        // Only the workspace is exported over 9P. Its unleased reader must
+        // traverse it even under umask 077. Keep the enclosing host path private.
+        try files.createDirectory(atPath: base, withIntermediateDirectories: false,
+                                  attributes: [.posixPermissions: 0o700])
+        try files.createDirectory(atPath: workspace(project), withIntermediateDirectories: false,
+                                  attributes: [.posixPermissions: pluginEnabled ? 0o755 : 0o700])
+        try files.createDirectory(atPath: state(project), withIntermediateDirectories: false)
         try Self.durableWrite(try JSONEncoder().encode(project), to: base + "/project.json")
         known.append(project)
         return project

@@ -39,4 +39,19 @@ final class ProjectRegistryTests: XCTestCase {
         }
         XCTAssertEqual(registry.projects.map(\.name), ["app"])
     }
+
+    func testOnlyLinuxWorkspaceIsTraversableWithinAPrivateProject() throws {
+        let registry = try ProjectRegistry(root: root)
+        let linux = try registry.create(name: "linux", pluginEnabled: true)
+        let native = try registry.create(name: "native", pluginEnabled: false)
+        func mode(_ path: String) throws -> Int {
+            let attributes = try FileManager.default.attributesOfItem(atPath: path)
+            return try XCTUnwrap(attributes[.posixPermissions] as? NSNumber).intValue
+        }
+        for project in [linux, native] {
+            XCTAssertEqual(try mode(registry.directory(project)), 0o700)
+        }
+        XCTAssertEqual(try mode(registry.workspace(linux)), 0o755)
+        XCTAssertEqual(try mode(registry.workspace(native)), 0o700)
+    }
 }

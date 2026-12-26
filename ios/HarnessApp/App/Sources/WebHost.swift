@@ -17,10 +17,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
     #if os(iOS)
     /// The terminal key row; the layout places it above the soft keyboard.
     private(set) var keys: TerminalKeyRow!
-    enum KeyboardLayout {
-        case hidden, shortcuts, floating, docked
-        var occupiesBottom: Bool { self == .docked || self == .shortcuts }
-    }
+    typealias KeyboardLayout = HarnessCore.KeyboardLayout
     var onKeyboardLayout: ((KeyboardLayout) -> Void)?
     var onWorkbenchDraft: ((String, String?) -> Void)?
     private var keyboardLayout = KeyboardLayout.hidden
@@ -258,16 +255,8 @@ extension WebHost: UIScrollViewDelegate {
             layout = .hidden
         } else {
             guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-            let overlap = window.bounds.intersection(window.convert(frame, from: window.screen.coordinateSpace))
-            if overlap.isEmpty {
-                layout = .hidden
-            } else if overlap.height <= 90 {
-                layout = .shortcuts
-            } else if overlap.width >= window.bounds.width - 1 && overlap.maxY >= window.bounds.maxY - 1 {
-                layout = .docked
-            } else {
-                layout = .floating
-            }
+            let localFrame = window.convert(frame, from: window.screen.coordinateSpace)
+            layout = KeyboardLayout(frame: localFrame, in: window.bounds)
         }
         guard layout != keyboardLayout else { return }
         let wasDocked = keyboardLayout == .docked

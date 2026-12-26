@@ -1,12 +1,14 @@
-# DeepSeek Harness 1.1.0 Beta 1 的安装、重建与分发
+# DeepSeek Harness 1.1.0 Beta 2 的安装、重建与分发
 
-使用 [v1.1.0-beta.1 的源码和资产](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1)。所有命令均从该标签的仓库根目录运行。此社区版本面向 arm64 iPad，部署目标为 iPadOS 16.0。发布的是未签名开发包。签名和开发账户的要求见 [Apple 开发设备安装文档](https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices)。
+使用 [v1.1.0-beta.2 的源码和资产](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.2)。所有命令均从该标签的仓库根目录运行。此社区版本面向 arm64 iPad，部署目标为 iPadOS 16.0。发布的是未签名开发包。签名和开发账户的要求见 [Apple 开发设备安装文档](https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices)。
+
+本版构建号为 `3`。Beta 1 和 Beta 2 的下载文件同名，安装时请在新目录中使用同一发布页提供的安装包、源码和校验和。自签脚本会核对构建号。
 
 ## 签名和安装
 
 只安装现成包时，准备 Mac、完整 Xcode、Python 3.11+、自己的 Apple 开发团队和已配对的 iPad。先在 Xcode 的 Accounts 中登录，按 Xcode 的设备提示准备开发环境。无需编译 Linux、下载四个依赖归档或安装 Node。
 
-1. 从[同一发布](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1)下载 `DeepSeekHarness-1.1.0-unsigned.ipa`、`SHA256SUMS` 和 `DeepSeekHarness-1.1.0-project.tar.gz`。解开项目源码包，进入 `DeepSeekHarness-1.1.0/`。运行 `mkdir -p build/downloads`，把 IPA 和校验和放入该目录。请同时核对下载来源、标签和发布页的摘要。
+1. 从[同一发布](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.2)下载 `DeepSeekHarness-1.1.0-unsigned.ipa`、`SHA256SUMS` 和 `DeepSeekHarness-1.1.0-project.tar.gz`。解开项目源码包，进入 `DeepSeekHarness-1.1.0/`。运行 `mkdir -p build/downloads`，把 IPA 和校验和放入该目录。请同时核对下载来源、标签和发布页的摘要。
 2. 在忽略的 `build/my-signing.json` 写入自己的团队 ID 与唯一 Bundle ID。这个文件只留在本地。使用仅有基本开发权限的普通 iOS App ID，不要共用其他 App 的标识。更新已装的本应用时沿用原签名身份和 Bundle ID。
 3. 执行下列命令。签名工具先检查包的摘要、目录、架构、版本和三份框架，再用临时的最小 Xcode 工程获取本团队的开发签名。Xcode 的自动签名可能需要联系 Apple，登记所选的 App ID 或更新开发描述文件。签名后工具会重新解包，严格复核签名。它不运行 IPA 中的程序。
 
@@ -51,7 +53,7 @@ done
 
 ## 重建未签名包
 
-1. 按 [运行时文档](https://github.com/lvivvde/deepseek-harness-ipad/blob/v1.1.0-beta.1/runtime/README.md) 中的「准备网页和测试依赖」执行 `npm ci --ignore-scripts` 和 `make web`。默认构建需要联网获取由两个锁文件固定的 npm 输入和 139 项 guest 原始输入。对应源码包不等于一个预装的离线构建环境。
+1. 按 [运行时文档](https://github.com/lvivvde/deepseek-harness-ipad/blob/v1.1.0-beta.2/runtime/README.md) 中的「准备网页和测试依赖」执行 `npm ci --ignore-scripts` 和 `make web`。默认构建需要联网获取由两个锁文件固定的 npm 输入和 139 项 guest 原始输入。对应源码包不等于一个预装的离线构建环境。
 2. 用下面的命令核对源码归档。也可在没有本地归档的情况下，加 `--fetch` 从 HTTPS 上游填充缺失文件。无法验证的字节会被拒绝。
 3. 在 Linux 机器上按同一文档「构建 Linux」生成 `build/guest`，将 `build/inputs` 和 `build/guest` 放回 Mac 项目。系统盘仅用只读方式启动。再回到 Mac，执行自建执行器及以下命令。请从干净目录开始。
 

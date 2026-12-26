@@ -1,6 +1,6 @@
 # iPad 联网复测与排查
 
-2026-12-26，基于公开主干 `70aa1fe` 的本地修复版。公开的 [1.1.0 Beta 1](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1) 不含这些改动。仅重签旧包不会更新网页工具和 Linux。
+2026-12-26，适用于 [1.1.0 Beta 2](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.2)。[Beta 1](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1) 不含这些改动。仅重签旧包不会更新网页工具和 Linux。
 
 ## 先区分哪一步失败
 
@@ -23,6 +23,8 @@ git -c http.version=HTTP/1.1 ls-remote https://github.com/lvivvde/deepseek-harne
 
 ## 真机复测
 
+真机使用基于 `70aa1fe` 的开发包。其构建号沿用 2，便于和旧包直接比较。下方单独列出公开构建号 3 的核验结果。
+
 - 使用同一开发团队和 App 标识覆盖安装。模型对话、项目克隆和 Linux 检查在独立临时目录进行。未变更系统网络设置、永久 Git 配置或证书校验。
 - 使用真实模型对话核实工具输出。旧版的 `WebSearch` 返回 8 个来源，`WebFetch` 在 DNS 阶段失败。修复版的 `WebFetch` 读取 GitHub 主干引用和 Example Domain，均返回 HTTP 200，内容未截断。模型回复含完整提交号及正确的网页标题，提示词没有提供答案。
 - 单独通过 Swift 访问 GitHub、npm、Apple 和 Example Domain，检查状态码与预期正文。四项均通过。两轮 Linux 内的 DNS、Git 和 npm 检查也通过。
@@ -32,6 +34,14 @@ git -c http.version=HTTP/1.1 ls-remote https://github.com/lvivvde/deepseek-harne
 上述真机对话和项目读写在首个修复包上完成。最终安装包只再调整了运行状态提示。两个包的工作台、Swift 核心和 Linux 输入一致，未再次调用计费模型。已清理隔离测试目录和运行器，按通常方式启动 App。
 
 最终安装包还在日常使用的默认工作区进行了只读复测。先备份该项目和核对文件摘要。Linux 已就绪，历史中断记录仍在，没有待释放的写入锁，也没有重放旧命令。第一次查询遇到 `GnuTLS recv error (-110)`。用上面的第二行查询成功，随后重新用第一行也成功，两次都返回 `70aa1fef0cface3056bfdd4fe70e1fd0cc56b558`。复测后工作区文件和项目资料与备份一致。
+
+## Beta 2 发行包核对
+
+[未签名 IPA](https://github.com/lvivvde/deepseek-harness-ipad/releases/download/v1.1.0-beta.2/DeepSeekHarness-1.1.0-unsigned.ipa) 的版本为 `1.1.0 (3)`，共 194,151,014 字节。SHA-256 为 `2bc8885bfaa6f5032bbaa49d35fa16bfba0e70aa817e334198a08b26cc9d15ea`。
+
+- 发行包与最后一次装机包的 143 个工作台和 Linux 资源文件逐一相同，Swift 核心文件的摘要也相同。原生界面源码只有开源许可页的链接改到 Beta 2，构建号和随包声明已同步更新。未用构建号 3 再次调用计费模型。
+- `runtime/release/audit.py` 复核了 ZIP 结构、4 个可执行文件、318 个工作台包、731 条离线声明、系统盘、启动文件和个人标识。自签脚本的解包与版本检查通过。请使用[本版源码和工具](https://github.com/lvivvde/deepseek-harness-ipad/releases/download/v1.1.0-beta.2/DeepSeekHarness-1.1.0-project.tar.gz)。
+- 本地测试通过 310 项，另跳过 2 项可选联网测试。4 份上游源码归档经重建复读，908 项输入通过校验。归档和 `sources.json` 与 Beta 1 逐字节一致。Worker、原生代码与 guest agent 的修改在项目源码包内。
 
 ## 验证边界
 

@@ -24,7 +24,7 @@ struct ProjectRow: Identifiable, Equatable {
     let reason: String?
     let pluginState: String?
     let recoveryComparison: String?
-    let unknownCalls, drafts: Int
+    let unknownCalls, viewableDrafts, missingDrafts, pendingOrAppliedDrafts: Int
     let capabilities: [Capability]
 
     init?(_ entry: [String: Any]) {
@@ -36,7 +36,10 @@ struct ProjectRow: Identifiable, Equatable {
         let recovery = entry["recovery"] as? [String: Any]
         recoveryComparison = recovery?["comparison"] as? String
         unknownCalls = recovery?["unknownCalls"] as? Int ?? 0
-        drafts = recovery?["drafts"] as? Int ?? 0
+        viewableDrafts = recovery?["viewableDrafts"] as? Int ?? 0
+        missingDrafts = recovery?["missingDrafts"] as? Int ?? 0
+        let drafts = recovery?["drafts"] as? Int ?? 0
+        pendingOrAppliedDrafts = max(0, drafts - viewableDrafts - missingDrafts)
         reason = entry["reason"] as? String
         let declaration = entry["capabilities"] as? [String: Any]
         pluginState = (declaration?["plugin"] as? [String: Any])?["state"] as? String
@@ -66,11 +69,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var linux = "…"
     @Published private(set) var boundProject: String?
     var boundPhase: String? { projects.first { $0.id == boundProject }?.phase }
-    // The last VM diagnostic survives a successful restart. Only current failures
-    // and unresolved writers require attention in either platform's status button.
+    // The last VM diagnostic survives a successful restart. Only current issues
+    // require attention in either platform's status button.
     var needsAttention: Bool {
         sessionPhase == "BLOCKED" || (sessionPhase == "UNSAVED" && sessionFailure != nil)
-            || boundPhase == "FAILED" || projects.contains { $0.writerUnknown }
+            || boundPhase == "FAILED" || projects.contains { $0.writerUnknown || $0.missingDrafts > 0 }
             || !failedProjects.isEmpty || unreadableProjectCount > 0
     }
     @Published private(set) var preferredProject: String?
@@ -344,8 +347,11 @@ final class AppModel: ObservableObject {
         }
     }
 
+    var linuxChoices: [ProjectRow] { projects.filter { $0.open && $0.pluginEnabled } }
+
     func preferLinux(_ project: String?) {
-        guard let host, workspacesReady, !savingPreference else { return }
+        guard let host, workspacesReady, !savingPreference, project != preferredProject else { return }
+        if let project, !linuxChoices.contains(where: { $0.id == project }) { return }
         savingPreference = true
         Task {
             defer { savingPreference = false }

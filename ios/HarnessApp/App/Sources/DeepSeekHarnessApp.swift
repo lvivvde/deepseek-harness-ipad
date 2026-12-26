@@ -214,14 +214,9 @@ struct StatusSheet: View {
                 Section {
                     LabeledContent("状态", value: linuxStatus)
                     LabeledContent("绑定工作区", value: model.projects.first { $0.id == model.boundProject }?.name ?? "—")
-                    Picker("下次启动", selection: Binding(get: { model.preferredProject }, set: model.preferLinux)) {
-                        Text("按工作区名称排序").tag(String?.none)
-                        ForEach(model.projects.filter { $0.open && $0.pluginEnabled }) { project in
-                            Text(project.name).tag(Optional(project.id))
-                        }
-                    }
-                    .accessibilityIdentifier("linux.preferred")
-                    .disabled(!model.workspacesReady || model.savingPreference)
+                    linuxPreference
+                        .accessibilityIdentifier("linux.preferred")
+                        .disabled(!model.workspacesReady || model.savingPreference)
                     if let diagnostic = model.diagnostic {
                         LabeledContent("上次失败", value: diagnostic)
                         if model.boundPhase == "FAILED" {
@@ -273,6 +268,36 @@ struct StatusSheet: View {
         }
     }
 
+    @ViewBuilder private var linuxPreference: some View {
+        let available = model.linuxChoices
+        if let id = model.preferredProject, !available.contains(where: { $0.id == id }) {
+            // A disabled Picker tag is still selectable in the iPad menu.
+            let name = model.projects.first { $0.id == id }?.name ?? "首选工作区"
+            let current = "\(name)（未打开）"
+            Menu {
+                Button(current) {}.disabled(true)
+                Button("按工作区名称排序") { model.preferLinux(nil) }
+                ForEach(available) { project in
+                    Button(project.name) { model.preferLinux(project.id) }
+                }
+            } label: {
+                LabeledContent("下次启动") {
+                    Text(verbatim: current)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption)
+                }
+            }
+            .accessibilityLabel("下次启动")
+            .accessibilityValue(Text(verbatim: current))
+        } else {
+            Picker("下次启动", selection: Binding(get: { model.preferredProject }, set: model.preferLinux)) {
+                Text("按工作区名称排序").tag(String?.none)
+                ForEach(available) { project in
+                    Text(project.name).tag(Optional(project.id))
+                }
+            }
+        }
+    }
+
     private var sessionStatus: String {
         switch model.sessionPhase {
         case "BLOCKED": return "恢复受阻"
@@ -312,7 +337,17 @@ struct CapabilitySection: View {
                 Text("无法与此检查点比对工作区。").font(.caption)
             }
             if project.unknownCalls > 0 { Text("结果未知的调用：\(project.unknownCalls)，不会重放。").font(.caption) }
-            if project.drafts > 0 { Text("保留的草稿：\(project.drafts)").font(.caption) }
+            if project.missingDrafts > 0 {
+                Text("\(project.missingDrafts) 份文件草稿缺失，无法恢复")
+                    .foregroundStyle(.orange)
+                    .accessibilityIdentifier("project.missingDrafts")
+            }
+            if project.viewableDrafts > 0 {
+                Text("\(project.viewableDrafts) 份文件草稿可查看").font(.caption)
+            }
+            if project.pendingOrAppliedDrafts > 0 {
+                Text("\(project.pendingOrAppliedDrafts) 份文件草稿等待写入或已写入").font(.caption)
+            }
             if let state = project.pluginState {
                 LabeledContent("Linux 插件", value: [state, project.reason].compactMap { $0 }.joined(separator: " · "))
             }

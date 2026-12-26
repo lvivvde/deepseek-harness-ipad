@@ -23,7 +23,7 @@ struct WorkspaceBrowser: View {
         NavigationStack(path: $folders) {
             Group {
                 if let project = current, let files = try? model.host?.documents(for: project.id) {
-                    DirectoryView(files: files, directory: "", draftProject: project.drafts > 0 ? project.name : nil)
+                    DirectoryView(files: files, directory: "", draftProject: project.viewableDrafts > 0 ? project.name : nil)
                         .id(project.id)
                         .navigationDestination(for: ProjectDocuments.Entry.self) { folder in
                             DirectoryView(files: files, directory: folder.path)

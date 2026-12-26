@@ -2,15 +2,15 @@
 
 在 iPad 本地打开工作区、编辑文件、运行命令和预览项目。启动时可以先在 SwiftUI 输入框写草稿，完整的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 工作台和 Linux 在后台各自准备。项目由社区独立维护，和上游没有隶属关系。
 
-**[下载 1.1.0 Beta 2](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.2)** · [安装与重建](runtime/release/README.md) · [联网复测](docs/validation/ipad-network.md) · [启动实测](docs/validation/native-startup-ipa.md) · [文档导航](docs/README.md)
+**[下载 1.1.0 Beta 3](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.3)** · [安装与重建](runtime/release/README.md) · [联网复测](docs/validation/ipad-network.md) · [启动实测](docs/validation/native-startup-ipa.md) · [文档导航](docs/README.md)
 
-Beta 2 修复了对话读取公开网页时的 DNS 报错、Linux 命令在 60 秒时提前终止，以及重启成功后仍显示旧故障警告的问题。GitHub 连接偶尔中断时，可用[只读查询](docs/validation/ipad-network.md)先检查网络。
+Beta 3（构建号 4）修复了 iPad 键盘弹出后工作台底部大面积留白和发送按钮被遮挡的问题。终端可用拼音连续选字、按整字退格，用 Ctrl+C 中断命令。聊天和轨迹会提示如何补填模型密钥。详见[键盘复测与发行包核对](docs/validation/issue23-keyboard.md)。
 
 ## 在自己的 iPad 上使用
 
-1. 下载[未签名 IPA（约 185 MiB）](https://github.com/lvivvde/deepseek-harness-ipad/releases/download/v1.1.0-beta.2/DeepSeekHarness-1.1.0-unsigned.ipa)、[项目源码与签名工具](https://github.com/lvivvde/deepseek-harness-ipad/releases/download/v1.1.0-beta.2/DeepSeekHarness-1.1.0-project.tar.gz)和[校验和](https://github.com/lvivvde/deepseek-harness-ipad/releases/download/v1.1.0-beta.2/SHA256SUMS)。解开项目源码包，进入 `DeepSeekHarness-1.1.0/` 目录。只安装现成包时无需下载其余四份依赖归档。
+1. 下载[未签名 IPA（约 186 MiB）](https://github.com/lvivvde/deepseek-harness-ipad/releases/download/v1.1.0-beta.3/DeepSeekHarness-1.1.0-unsigned.ipa)、[项目源码与签名工具](https://github.com/lvivvde/deepseek-harness-ipad/releases/download/v1.1.0-beta.3/DeepSeekHarness-1.1.0-project.tar.gz)和[校验和](https://github.com/lvivvde/deepseek-harness-ipad/releases/download/v1.1.0-beta.3/SHA256SUMS)。前三个 Beta 的文件名相同，请从同一发布页下载这三项。解开项目源码包，进入 `DeepSeekHarness-1.1.0/` 目录。只安装现成包时无需下载其余四份依赖归档。
 2. 公开包面向 arm64 iPad，部署目标为 iPadOS 16.0。请在 Mac 上用 [Xcode 为开发设备签名](https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices)。仓库提供[本地签名工具](runtime/release/README.md#签名和安装)，可以直接处理下载的 IPA。更新时保留原团队和 Bundle ID，避免删除原 App 或丢失容器数据。
-3. 打开 App 后可以直接输入。点击「放入会话」或按 ⌘↩ 把草稿放入官方编辑器，检查工作区、权限和模型后再发送。首次使用按工作台提示配置 Key，Key 只在本次进程中保留。
+3. 打开 App 后可以直接输入。点击「放入会话」或按 ⌘↩ 把草稿放入官方编辑器，检查工作区、权限和模型后再发送。首次使用按工作台提示配置 Key，Key 只在本次进程中保留。重启前请另存工作台里还没发送的文字。若只看到快捷栏，使用拼音输入法时可点左侧「拼」再选「显示键盘」。
 
 Beta 1 在一台 iPad 上的 9 次独立进程启动中，原生输入框挂载中位数为 **69 毫秒**，工作台编辑器就绪为 **1.127 秒**。同一项目 Mac 版按相同工作台标准测得 **1.274 秒**。[测量方法与限制](docs/validation/native-startup-ipa.md)区分输入框布局、首次配置提示和 Linux 就绪时间。
 
@@ -33,7 +33,7 @@ Swift 管理原生工作区、只读 Git、调用授权和模型网络请求。�
 ## 从源码构建
 
 ```sh
-git clone --branch v1.1.0-beta.2 https://github.com/lvivvde/deepseek-harness-ipad.git
+git clone --branch v1.1.0-beta.3 https://github.com/lvivvde/deepseek-harness-ipad.git
 cd deepseek-harness-ipad
 make doctor
 ```

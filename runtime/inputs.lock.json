@@ -25,6 +25,7 @@
     "gzip",
     "jq",
     "less",
+    "libc-bin",
     "libc6",
     "libgcc-s1",
     "libstdc++6",
@@ -300,6 +301,14 @@
       "source": "bzip2",
       "sha256": "3537fe4fc577a60c8a9568873cd577db7ebc135eb8bb1825f18caf8972d9d2f2",
       "url": "https://snapshot.debian.org/archive/debian/20261003T000000Z/pool/main/b/bzip2/libbz2-1.0_1.0.8-6_arm64.deb"
+    },
+    {
+      "file": "libc-bin.deb",
+      "package": "libc-bin",
+      "version": "2.41-12+deb13u4",
+      "source": "glibc",
+      "sha256": "3aba9182d6989d7c512178defdcb9d02b6906816bc8b2778a82a6c39582c880c",
+      "url": "https://snapshot.debian.org/archive/debian/20261003T000000Z/pool/main/g/glibc/libc-bin_2.41-12+deb13u4_arm64.deb"
     },
     {
       "file": "libc6.deb",

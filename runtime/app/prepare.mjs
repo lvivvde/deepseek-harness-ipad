@@ -134,6 +134,31 @@ export function patchComposerClient(client) {
     + '\t\t\t\t}), this.editor.registerCommand(Mn$1,', 'native composer');
 }
 
+// Both views normally replace all AUTH messages with "invalid key". A fresh app
+// process has no key at all. Localize its fixed marker without showing provider text.
+export function patchModelKeyHint(client, view) {
+  const [prefix, message] = view === 'chat' ? ['message.failure', 'message'] : ['details.failure', 'request.error'];
+  const auth = prefix + '.auth', required = prefix + '.keyRequired';
+  // displayFailure runs before the localized renderer. Preserve only a fixed
+  // local reason, never the contents of the authentication response.
+  const redaction = 'if (code === "AUTH") return {\n\t\t\t\tcode,\n\t\t\t\tmessage: ';
+  client = replaceOnce(client, redaction + '""',
+    redaction + 'typeof record.message === "string" && record.message.startsWith("MODEL_KEY_REQUIRED:") ? "MODEL_KEY_REQUIRED" : ""',
+    view + ' authentication redaction');
+  client = replaceOnce(client, `t("${auth}")`,
+    `t(${message} === "MODEL_KEY_REQUIRED" ? "${required}" : "${auth}")`, view + ' authentication');
+  // The trajectory inspector has a narrow, single-line value column.
+  for (const [original, chat, summary] of [
+    ['API 密钥无效', '请在「设置 → 模型」中填写 API Key。重启应用后需要重新填写。', '未填密钥（设置 → 模型）'],
+    ['API key is invalid', 'Set API key in Settings → Models. Re-enter it after restarting the app.', 'Set key in Settings → Models'],
+  ]) {
+    const hint = view === 'chat' ? chat : summary;
+    const entry = `"${auth}": "${original}"`;
+    client = replaceOnce(client, entry, `${entry},\n\t\t\t"${required}": "${hint}"`, view + ' API key hint');
+  }
+  return client;
+}
+
 // Shiki's eager timer compiles three sample grammars even on an empty workspace. Keep
 // its existing lazy singleton and every real renderer, including dynamic language loads.
 export function patchFrontend(entry) {
@@ -296,6 +321,14 @@ function generate(harness, workerDependencies, scratch, out) {
   const composerEntry = join(conversation, 'lib/client.js');
   writeFileSync(composerEntry, patchComposerClient(readFileSync(composerEntry, 'utf8')));
   workspaces.set('@deepseek-ai/dsh-client-ui-conversation', conversation);
+  for (const view of ['chat', 'trajectory']) {
+    const name = 'dsh-client-ui-' + view;
+    const copy = join(scratch, name);
+    cpSync(join(harness, 'node_modules/@deepseek-ai', name), copy, {recursive: true});
+    const entry = join(copy, 'lib/client.js');
+    writeFileSync(entry, patchModelKeyHint(readFileSync(entry, 'utf8'), view));
+    workspaces.set('@deepseek-ai/' + name, copy);
+  }
   checkImageSeeds(join(workerDependencies, 'node_modules/@deepseek-ai/dsh-experimental-webworker-packer'));
   const {packVfsImage} = createRequire(join(workerDependencies, 'package.json'))('@deepseek-ai/dsh-experimental-webworker-packer');
   const packed = packVfsImage({config, profile: 'web', workspaces, resolveFrom: scratch,
@@ -337,7 +370,7 @@ function generate(harness, workerDependencies, scratch, out) {
     adaptations: ['relative-module-debugger-names', 'lazy-syntax-highlighting', 'release-script-blobs', 'native-composer-draft',
       'fixed-zod-CJS-export-selection', 'WebKit-intrinsic-constructor-comparison', 'WebKit-disposal-symbols',
       'worker-hook-restore', 'worker-hook-install', 'worker-hook-fs-promises-route', 'fs-promises-copyFile', 'native-web-fetch',
-      'candidate-frames-filter', 'vfs-image-lazy-xterm-entries', 'index-importmap-and-connector', 'candidate-bridge',
+      'candidate-frames-filter', 'vfs-image-lazy-xterm-entries', 'index-importmap-and-connector', 'candidate-bridge', 'model-key-hint',
       'session-recovery', 'profile-package-json-kept', 'native-pnpm-for-plugins', 'execa-over-worker-spawn', 'events-once', 'home-module-resolution', 'plugin-metadata-resolver', 'plugin-module-lowering', 'plugin-install-anchor', 'plugin-builtin-check', 'terminal-key-row-input'],
     unresolvedExternalRequests: packed.unresolvedExternalRequests,
     files: Object.fromEntries(files(out).map(path => [path, sha256(readFileSync(join(out, path)))])),

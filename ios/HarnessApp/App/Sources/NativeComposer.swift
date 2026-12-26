@@ -143,7 +143,7 @@ struct NativeStart: View {
                     .background(Color(uiColor: .systemBackground).ignoresSafeArea())
                 }
                 .transition(.opacity)
-            } else if model.previewURL == nil {
+            } else if model.previewURL == nil && !model.dockedKeyboard {
                 HStack(spacing: 6) {
                     Button { composer.show() } label: {
                         Image(systemName: composer.text.isEmpty ? "square.and.pencil" : "pencil.and.list.clipboard")

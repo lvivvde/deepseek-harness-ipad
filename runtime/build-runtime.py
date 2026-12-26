@@ -207,6 +207,9 @@ def build(args, lock):
     # The guest uses C.UTF-8. Omit unused command-message translations while
     # preserving every tool, terminfo, timezone and package copyright/source notice.
     entries = {name: value for name, value in entries.items() if not name.startswith('usr/share/locale/')}
+    # Without libc-bin's character tables Readline interprets UTF-8 bytes as Meta shortcuts.
+    if 'usr/lib/locale/C.utf8/LC_CTYPE' not in entries:
+        raise ValueError('Missing C.UTF-8 character data for the interactive terminal')
     with tarfile.open(Path(args.inputs) / 'node-v24.21.0-linux-arm64.tar.xz') as archive:
         read_tar(archive, entries, prefix='opt/node/', strip=1)
     busybox = entries['usr/bin/busybox'][1]

@@ -4,6 +4,7 @@ import json
 import gzip
 from pathlib import Path
 import plistlib
+import subprocess
 import tempfile
 import zipfile
 import unittest
@@ -52,6 +53,23 @@ class Guards(unittest.TestCase):
     def testVerifiedInputsAndWebPass(self):
         self.assertEqual(build.validate_inputs(self.inputs)['files'], self.manifest['files'])
         self.assertIn('worker.js', build.validate_web(self.web)['files'])
+
+    def testFirstMacBuildEmbedsNoticesInNewResourcesDirectory(self):
+        root = Path(self.temporary.name)
+        notices = root / 'notices'
+        notices.mkdir()
+        (notices / '001.txt').write_text('license')
+        resources = 'Demo.app/Contents/Resources'
+        subprocess.run(['/bin/bash', '-c', build.EMBED], check=True, cwd=root, env={
+            'TARGET_BUILD_DIR': str(root / 'Products'),
+            'UNLOCALIZED_RESOURCES_FOLDER_PATH': resources,
+            'APP_NOTICES': str(notices), 'APP_WEB': str(self.web),
+            'APP_INPUTS': str(self.inputs), 'APP_CPIO': str(self.inputs / 'initramfs.gz'),
+        })
+        destination = root / 'Products' / resources
+        self.assertEqual((destination / 'Notices/001.txt').read_text(), 'license')
+        self.assertTrue((destination / 'Web/worker.js').is_file())
+        self.assertTrue((destination / 'LinuxInputs/system.raw').is_file())
 
     def testExtraGuestDiskIsRefused(self):
         self.manifest['files']['user.raw'] = 'untrusted'; self.save()

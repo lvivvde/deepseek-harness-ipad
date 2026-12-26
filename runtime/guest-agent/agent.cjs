@@ -393,7 +393,8 @@ async function openTerminal(input) {
     fs.chownSync(directory + '/bashrc', owner.uid, owner.gid);
     command = '/bin/bash --rcfile ' + quote(directory + '/bashrc') + ' -i';
   } else command = argv.map(quote).join(' ');
-  command = `stty rows ${rows} cols ${cols} 2>/dev/null; exec ${command}`;
+  // Erase a whole UTF-8 code point in canonical mode, including outside Readline.
+  command = `stty rows ${rows} cols ${cols} iutf8 2>/dev/null; exec ${command}`;
   const group = groups + '/term-' + safe;
   fs.mkdirSync(group);
   const child = cp.spawn('/bin/sh', ['-c', TERMINAL_WRAPPER, 'plan500', group, String(owner.uid), String(owner.gid), cwd, command], {

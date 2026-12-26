@@ -7,7 +7,12 @@ final class AcceptanceUITests: XCTestCase {
         continueAfterFailure = false
         let env = ProcessInfo.processInfo.environment
         let root = try XCTUnwrap(env["HARNESS_TEST_ROOT"])
-        let pattern = #"^(/private)?/var/mobile/Containers/Data/Application/[A-Fa-f0-9-]{36}/tmp/[A-Za-z0-9_-]+/test-native$"#
+        #if targetEnvironment(simulator)
+        let prefix = #"^/Users/[^/]+/Library/Developer/CoreSimulator/Devices/[A-Fa-f0-9-]{36}/data"#
+        #else
+        let prefix = #"^(/private)?/var/mobile"#
+        #endif
+        let pattern = prefix + #"/Containers/Data/Application/[A-Fa-f0-9-]{36}/tmp/[A-Za-z0-9_-]+/test-native$"#
         guard root.range(of: pattern, options: .regularExpression) != nil else {
             throw NSError(domain: "TestRootRefused", code: 1)
         }
@@ -36,6 +41,102 @@ final class AcceptanceUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.5)
             }
         }
+    }
+
+    private func workbench(_ app: XCUIApplication) -> XCUIElement {
+        let page = app.webViews.firstMatch
+        XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(page.buttons["继续"].firstMatch.waitForExistence(timeout: 10))
+        skipIntro(page)
+        XCTAssertTrue(page.textViews.firstMatch.waitForExistence(timeout: 5))
+        return page
+    }
+
+    /// The isolated app starts without an in-memory key. Its local refusal
+    /// should explain how to configure one, even after the AUTH redaction.
+    func testWorkbenchMissingKey() throws {
+        let device = XCUIDevice.shared
+        let orientation = device.orientation
+        defer {
+            if (orientation.isPortrait || orientation.isLandscape) && orientation != device.orientation {
+                device.orientation = orientation
+            }
+        }
+        device.orientation = .portrait
+        let app = try isolated()
+        let page = workbench(app)
+        let editor = page.textViews.firstMatch
+        editor.tap()
+        editor.typeText("test")
+        let send = page.buttons["发送消息"].firstMatch
+        enabled(send)
+        send.tap()
+        let hint = page.staticTexts.matching(NSPredicate(format: "label CONTAINS '设置 → 模型'")).firstMatch
+        XCTAssertTrue(hint.waitForExistence(timeout: 10))
+        XCTAssertFalse(page.staticTexts["API 密钥无效"].exists)
+        let trajectory = page.descendants(matching: .any).matching(NSPredicate(format: "label == '轨迹'")).firstMatch
+        XCTAssertTrue(trajectory.waitForExistence(timeout: 5))
+        trajectory.tap()
+        let request = page.switches["请求 #1"].firstMatch
+        XCTAssertTrue(request.waitForExistence(timeout: 5))
+        request.tap()
+        XCTAssertTrue(hint.waitForExistence(timeout: 5))
+        // The portrait inspector has a single narrow line for the error.
+        XCTAssertTrue(hint.isHittable)
+        XCTAssertEqual(hint.label, "未填密钥（设置 → 模型）")
+    }
+
+    /// Use the on-screen keyboard. typeText simulates hardware input and can hide it.
+    func testWorkbenchDockedKeyboard() throws {
+        let device = XCUIDevice.shared
+        let orientation = device.orientation
+        defer {
+            if (orientation.isPortrait || orientation.isLandscape) && orientation != device.orientation {
+                device.orientation = orientation
+            }
+        }
+        device.orientation = .landscapeLeft
+        let app = try isolated()
+        let page = workbench(app)
+        let editor = page.textViews.firstMatch
+        let settings = page.otherElements["设置"].firstMatch
+        let send = page.buttons["发送消息"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        let margin = page.frame.maxY - settings.frame.maxY
+        let keyboard = app.keyboards.firstMatch
+        func checkLayout() {
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            XCTAssertTrue(editor.isHittable)
+            XCTAssertTrue(page.frame.contains(editor.frame))
+            XCTAssertLessThanOrEqual(page.frame.maxY, keyboard.frame.minY + 1)
+            XCTAssertEqual(page.frame.maxY - settings.frame.maxY, margin, accuracy: 3)
+            XCTAssertTrue(send.exists)
+            XCTAssertTrue(page.frame.contains(send.frame))
+            XCTAssertLessThanOrEqual(page.frame.maxY - send.frame.maxY, 60)
+            for name in ["native.compose", "native.files", "native.command", "native.status"] {
+                let tool = app.buttons[name].firstMatch
+                if tool.exists {
+                    XCTAssertFalse(tool.frame.intersects(send.frame), "\(name) covers Send")
+                }
+            }
+        }
+        editor.tap()
+        checkLayout()
+        let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 3))
+        key.tap()
+        checkLayout()
+        device.orientation = .portrait
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertTrue(editor.isHittable)
+        device.orientation = .landscapeLeft
+        checkLayout()
+        // iPad's hide-keyboard key is in the bottom right of the docked keyboard.
+        keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.90)).tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 5))
+        editor.tap()
+        checkLayout()
     }
 
     func testNativeDraft() throws {
@@ -134,13 +235,14 @@ final class AcceptanceUITests: XCTestCase {
 
     func testNativeCommands() throws {
         let app = try isolated()
-        command(#"printf '%s\n' "Hello -- Git..." && pwd && node --version && git --version"#, in: app)
+        // Send the UTF-8 bytes for 你 independently of the runner's keyboard language.
+        command(#"printf '%s\n' "Hello -- Git..." && pwd && node --version && git --version && bash -c 's=$(printf "\344\275\240"); echo chars=${#s}'"#, in: app)
         XCTAssertTrue(app.staticTexts["command.result"].waitForExistence(timeout: 20))
         let output = app.staticTexts["command.output"].label
-        for expected in ["Hello -- Git...", "/workspace", "v24.21.0", "git version"] {
+        for expected in ["Hello -- Git...", "/workspace", "v24.21.0", "git version", "chars=1"] {
             XCTAssertTrue(output.contains(expected))
         }
-        print("HARNESS_SAFE:quotedText=true,pwd=true,node=true,git=true")
+        print("HARNESS_SAFE:quotedText=true,pwd=true,node=true,git=true,utf8=true")
     }
 
     // A slow project operation must not be killed at the guest's former 60-second limit.
@@ -179,7 +281,10 @@ final class AcceptanceUITests: XCTestCase {
         let find = app.searchFields.firstMatch
         XCTAssertTrue(find.waitForExistence(timeout: 5))
         find.tap()
-        find.typeText("QEMU")
+        // Submit the search before tapping. The keyboard can otherwise move the
+        // sheet between XCTest locating the result and delivering its tap.
+        find.typeText("QEMU\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         let item = app.buttons.matching(NSPredicate(format: "label CONTAINS 'QEMU'")).firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 4))
         item.tap()

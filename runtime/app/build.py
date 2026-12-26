@@ -35,7 +35,7 @@ GIT_SCRIPTS = ('native-git-objects.js', 'native-git-match.js', 'native-git-xdiff
 BUNDLE_ID = 'org.lvivvde.harness.candidate'
 NAME = 'DeepSeekHarness'  # not the package module's name
 VERSION = '1.1.0'
-BUILD_NUMBER = '3'
+BUILD_NUMBER = '4'
 PRODUCTS = ('HarnessCore', 'ModelGateway')
 
 
@@ -189,10 +189,10 @@ def signing_settings(path):
 EMBED = '''set -euo pipefail
 dest="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
 rm -rf "$dest/Web" "$dest/LinuxInputs" "$dest/Notices"
+mkdir -p "$dest/LinuxInputs"
 if [[ -n "${APP_NOTICES:-}" ]]; then
   cp -R "$APP_NOTICES" "$dest/Notices"
 fi
-mkdir -p "$dest/LinuxInputs"
 cp -R "$APP_WEB" "$dest/Web"
 cp "$APP_CPIO" "$dest/LinuxInputs/initramfs.cpio"
 for name in Image system.raw; do

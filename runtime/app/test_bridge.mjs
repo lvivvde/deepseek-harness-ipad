@@ -7,7 +7,7 @@ import path from 'node:path';
 import {existsSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
-import {candidateIndex, loweringSource, patchTerminalClient, patchWebFetchProvider, patchWorker} from './prepare.mjs';
+import {candidateIndex, loweringSource, patchModelKeyHint, patchTerminalClient, patchWebFetchProvider, patchWorker} from './prepare.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const bridge = 'const EXECUTABLES = new Map();\n' + ['worker-bridge.js', 'worker-pnpm.js', 'session-recovery.js']
@@ -405,10 +405,48 @@ test('every Worker anchor occurs exactly once in the fixed official Worker', {sk
   assert.throws(() => patchWorker('nothing', ''), /Upstream anchor changed/);
 });
 
-
+const modules = process.env.HARNESS_TEST_MODULES || path.join(here, '../../build/test-dependencies/harness/node_modules');
+const modelViews = ['chat', 'trajectory'].map(view => ({
+  view, file: path.join(modules, '@deepseek-ai/dsh-client-ui-' + view, 'lib/client.js'),
+}));
+test('chat and trajectory distinguish a missing in-memory key from a rejected key',
+  {skip: !modelViews.every(({file}) => existsSync(file)) && 'official model views not prepared'}, async () => {
+    const {self} = load(() => ({failure: 'MODEL_KEY_REQUIRED'}));
+    const reply = await self.fetch('https://api.deepseek.com/anthropic/v1/messages', {body: '{}'});
+    const {message} = (await reply.json()).error;
+    for (const {view, file} of modelViews) {
+      const client = patchModelKeyHint(readFileSync(file, 'utf8'), view);
+      const chat = view === 'chat';
+      function loadFormatter(name) {
+        const source = client.match(new RegExp('function ' + name + '\\([^]*?\\n\\s*\\}(?=\\n)'))[0];
+        return vm.runInNewContext('(' + source + ')');
+      }
+      const display = loadFormatter('displayFailure');
+      const format = loadFormatter(chat ? 'failureMessage' : 'requestErrorMessage');
+      function show(text, status) {
+        const {message: error, code} = display({message: text, code: status});
+        return chat ? format(error, code, key => key) : format({error, errorCode: code}, key => key);
+      }
+      const prefix = chat ? 'message.failure.' : 'details.failure.';
+      assert.equal(display({message: 'sensitive provider response', code: 'AUTH'}).message, '');
+      assert.equal(display({message, code: 'AUTH'}).message, 'MODEL_KEY_REQUIRED');
+      assert.equal(show(message, 'AUTH'), prefix + 'keyRequired');
+      assert.equal(show('401 from provider', 'AUTH'), prefix + 'auth');
+      assert.equal(show(undefined, 'AUTH'), prefix + 'auth');
+      assert.equal(show('offline', 'NETWORK'), 'offline');
+      assert.match(client, /keyRequired": ".*设置.*模型/);
+      assert.match(client, /keyRequired": ".*Settings.*Models/);
+      const hints = [...client.matchAll(/\.keyRequired": "([^"]+)"/g)].map(match => match[1]);
+      if (chat) {
+        assert.ok(hints.some(hint => hint.includes('重启应用')));
+        assert.ok(hints.some(hint => hint.includes('restarting the app')));
+      } else {
+        assert.deepEqual(hints.sort(), ['Set key in Settings → Models', '未填密钥（设置 → 模型）'].sort());
+      }
+    }
+  });
 
 // Exercise the official provider in a Worker with no Node DNS or Undici, just as on iPad.
-const modules = process.env.HARNESS_TEST_MODULES || path.join(here, '../../build/test-dependencies/harness/node_modules');
 const webEntry = path.resolve(modules, '@deepseek-ai/dsh-web-fetch-http/lib/index.js');
 const workerDeps = path.join(here, '../../build/worker-dependencies');
 const webSkip = (!existsSync(webEntry) || !existsSync(official)) && 'official web packages not prepared';

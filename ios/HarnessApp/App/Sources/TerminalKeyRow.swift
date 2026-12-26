@@ -8,7 +8,7 @@ import WebKit
 @MainActor
 final class TerminalKeyRow: UIView {
     weak var page: WKWebView?
-    var onVisibility: ((Bool) -> Void)?
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 44) }
     private var terminalFocused = false
     private var composing = false
     private var keyboardVisible = false
@@ -45,9 +45,6 @@ final class TerminalKeyRow: UIView {
             stack.addArrangedSubview(button)
             buttons.append(button)
         }
-        for event in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardDidHideNotification] {
-            NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: event, object: nil)
-        }
         isHidden = true
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -64,24 +61,19 @@ final class TerminalKeyRow: UIView {
 
     func reset() { update([:]) }
 
-    @objc private func keyboardChanged(_ notification: Notification) {
-        if notification.name == UIResponder.keyboardDidHideNotification { keyboardVisible = false }
-        else if let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, let window {
-            // A hardware keyboard leaves only the shortcut bar, which is shorter than this.
-            keyboardVisible = window.bounds.intersection(window.convert(frame, from: nil)).height > 90
-        }
+    func setKeyboardVisible(_ visible: Bool) {
+        keyboardVisible = visible
         refresh()
     }
 
     private func refresh() {
-        let visible = terminalFocused && keyboardVisible
-        isHidden = !visible
-        if !visible && sticky {
+        let hide = !terminalFocused || !keyboardVisible
+        if hide != isHidden { isHidden = hide }
+        if hide && sticky {
             sticky = false
             page?.evaluateJavaScript("window.harnessStickyControl = false", completionHandler: nil)
         }
         control?.backgroundColor = sticky ? .systemBlue.withAlphaComponent(0.2) : .clear
-        onVisibility?(visible)
     }
 
     private func press(title: String, data: String) {
@@ -117,14 +109,33 @@ final class TerminalKeyRow: UIView {
       document.addEventListener('compositionstart', () => {
         composing = true; window.harnessStickyControl = false; report();
       }, true);
-      document.addEventListener('compositionend', () => { composing = false; report(); }, true);
-      document.addEventListener('beforeinput', event => {
-        if (!terminal() || composing || event.isComposing || !window.harnessStickyControl) return;
-        const value = event.data;
-        if (event.inputType !== 'insertText' || typeof value !== 'string' || value.length !== 1) return;
+      document.addEventListener('compositionend', event => {
+        // An iPad prediction can be followed by an extra empty end event.
+        // xterm reads its textarea on every end and would send the word twice.
+        if (!composing && event.data === '' && event.target.closest?.('.xterm')) {
+          event.stopPropagation();
+          return;
+        }
+        composing = false;
+        report();
+      }, true);
+      const control = (event, value) => {
+        if (!window.harnessStickyControl || composing || event.isComposing || !event.cancelable) return;
+        if (typeof value !== 'string' || value.length !== 1 || value.charCodeAt(0) > 127) return;
         const code = value.toUpperCase().charCodeAt(0);
         if (code < 64 || code > 95) return;
-        event.preventDefault(); window.harnessSendTerminal(String.fromCharCode(code & 31));
+        if (!window.harnessSendTerminal(String.fromCharCode(code & 31))) return;
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      // xterm handles ordinary letters on keydown and can suppress beforeinput.
+      // The first IME key (229) can arrive before compositionstart.
+      document.addEventListener('keydown', event => {
+        if (event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
+        control(event, event.key);
+      }, true);
+      document.addEventListener('beforeinput', event => {
+        if (event.inputType === 'insertText') control(event, event.data);
       }, true);
     })();
     """

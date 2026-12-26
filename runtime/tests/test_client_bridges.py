@@ -12,8 +12,8 @@ spec = importlib.util.spec_from_file_location('builder', ROOT / 'build-runtime.p
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
 
-@unittest.skipUnless((MODULES / '@deepseek-ai/dsh-client-ui-sidebar-terminal').exists(), 'Pinned official client dependencies required')
 class ClientBridgeTests(unittest.TestCase):
+    @unittest.skipUnless((MODULES / '@deepseek-ai/dsh-client-ui-sidebar-terminal').exists(), 'Pinned official client dependencies required')
     def test_bridge_calls_official_sidebar_and_cleans_up(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory)
@@ -40,7 +40,7 @@ class ClientBridgeTests(unittest.TestCase):
             """
             subprocess.run(['node', '-e', script], check=True)
 
-    def test_terminal_auxiliary_input_preserves_ime_and_uses_actual_model_input(self):
+    def run_terminal(self, events):
         swift = (ROOT.parent / 'ios/HarnessApp/App/Sources/TerminalKeyRow.swift').read_text()
         bridge = swift.split('static let bridgeScript = """', 1)[1].split('"""', 1)[0]
         script = """
@@ -49,19 +49,58 @@ class ClientBridgeTests(unittest.TestCase):
             const root = {harnessTerminalInput: data => inputs.push(data)};
             global.window = {webkit:{messageHandlers:{terminalState:{postMessage: state => states.push(state)}}}};
             global.document = {activeElement:{closest: () => root}, addEventListener:(name, fn) => {listeners[name] = fn;}};
-        """ + bridge + """
+        """ + bridge + events
+        subprocess.run(['node', '-e', script], check=True)
+
+    def test_terminal_control_consumes_one_keydown_or_beforeinput(self):
+        self.run_terminal("""
             assert.equal(window.harnessSendTerminal('\\x1b[A'), true);
+            const event = {
+                key: 'c', data: 'c', inputType: 'insertText', cancelable: true,
+                preventDefault() { this.prevented = true; },
+                stopPropagation() { this.stopped = true; }
+            };
             window.harnessStickyControl = true;
-            let prevented = false;
-            listeners.beforeinput({data:'c', inputType:'insertText', preventDefault:() => {prevented=true;}});
-            assert.equal(inputs.at(-1), '\\x03'); assert.equal(prevented, true);
+            listeners.keydown(event);
+            assert.equal(event.prevented && event.stopped, true);
+            assert.equal(window.harnessStickyControl, false);
+            listeners.beforeinput({...event});
+            assert.deepEqual(inputs, ['\\x1b[A', '\\x03']);
+            window.harnessStickyControl = true;
+            listeners.beforeinput({...event, data:'d'});
+            assert.equal(inputs.at(-1), '\\x04');
+            assert.equal(window.harnessStickyControl, false);
+        """)
+
+    def test_terminal_auxiliary_input_preserves_ime_and_uses_actual_model_input(self):
+        self.run_terminal("""
+            window.harnessStickyControl = true;
+            listeners.keydown({key:'n', keyCode:229, cancelable:true});
             listeners.compositionstart();
-            window.harnessStickyControl = true;
+            assert.equal(window.harnessStickyControl, false);
             assert.equal(window.harnessSendTerminal('\\t'), false);
-            listeners.beforeinput({data:'中', isComposing:true, inputType:'insertText', preventDefault:() => {throw Error('IME intercepted');}});
-            assert.equal(inputs.length, 2);
-            listeners.compositionend();
+            listeners.beforeinput({data:'中', isComposing:true, cancelable:true, inputType:'insertText'});
+            assert.equal(inputs.length, 0);
+            listeners.compositionend({data:'中', target:document.activeElement});
             document.activeElement = {closest:() => null};
             assert.equal(window.harnessSendTerminal('/'), false);
-        """
-        subprocess.run(['node', '-e', script], check=True)
+        """)
+
+    def test_terminal_prediction_ignores_only_redundant_empty_composition_end(self):
+        self.run_terminal("""
+            const end = data => {
+                let delivered = true;
+                listeners.compositionend({data, target:document.activeElement,
+                    stopPropagation() { delivered = false; }});
+                return delivered;
+            };
+            for (const letter of ['你', '好', '好']) {
+                listeners.compositionstart();
+                assert.equal(end(letter), true);
+                assert.equal(end(''), false); // iPad prediction sends this after the real commit
+            }
+            listeners.compositionstart();
+            assert.equal(end(''), true); // real cancellation
+            document.activeElement = {closest:() => null};
+            assert.equal(end(''), true); // chat editor
+        """)

@@ -39,11 +39,18 @@ Xcode 装在别处时调整路径。这个设置只影响当前终端；也可�
 
 ## 测试
 
-准备好 `build/app/Web` 后运行以下命令。`HARNESS_TEST_MODULES` 指向锁定依赖，供镜像构建测试使用。
+在当前开发分支上，从干净检出开始可按以下顺序运行。复核旧版本时使用该标签中的说明。
 
 ```sh
-HARNESS_TEST_MODULES="$PWD/build/test-dependencies/harness/node_modules" make test
+make check-ipad
+make dependencies
+make web
+make test
 ```
+
+`make check-ipad` 使用 iOS 模拟器 SDK 构建 HarnessCore，并对 App 与独立 UI 测试做类型检查。无需模拟器设备、个人签名和 Linux 系统盘。`make test` 默认使用 `build/test-dependencies/harness/node_modules`，也可显式设置 `HARNESS_TEST_MODULES`。缺少生成资源或依赖时会提示准备步骤。
+
+[仓库检查](../.github/workflows/check.yml)在 Linux 上检查脚本和空白，在 PR、主干推送和标签推送时另用 [macOS 运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)执行上述四步。工作流用 [checkout](https://github.com/actions/checkout) 检出仓库，用 [setup-node](https://github.com/actions/setup-node) 和 [setup-python](https://github.com/actions/setup-python) 设置环境。实际点按、旋转、键盘、Linux 执行和真机签名要单独验收。
 
 另用 `HARNESS_LIVE_REGISTRY=1 node --test runtime/app/test_pnpm.mjs` 检查五个真实插件样本的安装和拒绝结果。该项访问 npm，不调用模型。1.1.0 的[验收记录](validation/native-startup-ipa.md)区分默认测试、可选联网测试和真机结果。
 

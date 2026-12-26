@@ -11,10 +11,35 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Check shell syntax and whitespace
         run: |
           make check
           git show --format= --check HEAD
+
+  regression:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Type-check the iPad app and UI tests
+        run: make check-ipad
+      - name: Prepare the pinned workbench
+        run: |
+          make dependencies
+          make web
+      - name: Run Swift, Worker, Git and packaging regressions
+        run: make test

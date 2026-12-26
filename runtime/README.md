@@ -7,14 +7,11 @@
 在仓库根目录操作。建议使用 Node 24 和 Python 3.11 以上版本。本次实测环境为 Node 24.20.0、Python 3.13.18、Xcode 27.3。`npm ci` 会按锁文件重建指定目录中的依赖。
 
 ```sh
-mkdir -p build/test-dependencies/harness build/worker-dependencies
-cp runtime/harness-package.json build/test-dependencies/harness/package.json
-cp runtime/harness-package-lock.json build/test-dependencies/harness/package-lock.json
-npm ci --ignore-scripts --prefix build/test-dependencies/harness
-cp runtime/worker-dependencies/package.json runtime/worker-dependencies/package-lock.json build/worker-dependencies/
-npm ci --ignore-scripts --prefix build/worker-dependencies
+make dependencies
 make web
 ```
+
+`make dependencies` 将两组清单和锁文件复制到 `build/test-dependencies/harness`、`build/worker-dependencies`，分别运行 `npm ci --ignore-scripts`。它会重建这两个目录的 `node_modules`。使用旧版本标签时，按对应版本的说明准备依赖。
 
 `app/prepare.mjs` 运行官方 CLI 的配置导出，使用独立的临时 home。它生成 `build/app/Web`，保留完整官方前端、Worker、插件通道及原生 Git 脚本。`web-receipt.json` 列出所有改写和文件 SHA-256。修改过或掺有其他文件的旧输出目录会被拒绝，可另传 `--out build/another/Web`。
 

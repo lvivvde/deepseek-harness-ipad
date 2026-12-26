@@ -24,8 +24,9 @@ const allowed = new Set(['/bin/sh', '/usr/bin/git', '/opt/node/bin/node']);
 const operations = new Map();
 // Per-request secrets that reach only the command's environment: never echoed, logged or kept.
 const secretNames = new Set(['DSH_GIT_TOKEN']);
-// Commands stop at this length; the native transport waits longer than this. Services do not.
-const maxTimeoutMs = 60000;
+// Match AppHost's command ceiling. The native panel requests two minutes, while
+// the official shell can request ten. The transport adds its own drain margin.
+const maxTimeoutMs = 600_000;
 const sockets = new Set();
 // Guest git reads this system config instead of the image's /etc/gitconfig: no credential helper, so a
 // token typed at a prompt is never kept, and the workspace's reserved root files are ignored.

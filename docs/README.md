@@ -10,6 +10,7 @@
 | 写草稿、编辑文件、运行命令、切换 Linux 项目 | [App 操作与限制](../ios/HarnessApp/README.md#使用) |
 | 确认哪些操作需要 Linux、哪些插件可以安装 | [能力声明](design/capability-declaration.md)和[插件实测](validation/issue23-plugins.md) |
 | 理解启动时间、Linux 就绪时间与测试条件 | [真机测量和发布验收](validation/native-startup-ipa.md) |
+| 排查对话、网页读取和 Git 拉取问题 | [iPad 联网复测与排查](validation/ipad-network.md) |
 
 ## 开发与验证
 

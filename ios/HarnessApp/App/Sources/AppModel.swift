@@ -55,6 +55,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var projects: [ProjectRow] = []
     @Published private(set) var linux = "…"
     @Published private(set) var boundProject: String?
+    var boundPhase: String? { projects.first { $0.id == boundProject }?.phase }
+    // The last VM diagnostic survives a successful restart. Only current failures
+    // and unresolved writers require attention in either platform's status button.
+    var needsAttention: Bool {
+        sessionPhase == "BLOCKED" || boundPhase == "FAILED" || projects.contains { $0.writerUnknown }
+    }
     @Published private(set) var preferredProject: String?
     @Published private(set) var savingPreference = false
     @Published private(set) var diagnostic: String?

@@ -1,6 +1,6 @@
 # 开发交接
 
-最后更新于 2026-12-13（北京时间）。本文件记录当前状态、约束和资产入口。任务状态以 GitHub Issues 为准，过往过程见 Git 历史和验收记录。[旧版详细交接](https://github.com/lvivvde/deepseek-harness-ipad/blob/1290821f4f3930748df6dad84555c6e703a80d23/docs/agents/handoff.md)按当时版本保留。
+最后更新于 2026-12-26（北京时间）。本文件记录当前状态、约束和资产入口。任务状态以 GitHub Issues 为准，过往过程见 Git 历史和验收记录。[旧版详细交接](https://github.com/lvivvde/deepseek-harness-ipad/blob/1290821f4f3930748df6dad84555c6e703a80d23/docs/agents/handoff.md)按当时版本保留。
 
 ## 开始工作
 
@@ -10,6 +10,17 @@
 4. 完成后更新本文件的状态、验证和下一步；原始日志、设备、签名参数留在忽略的 `build/`，公开文档只记脱敏结果。
 
 ## 当前状态
+
+### 2026-12-26 真机联网修复
+
+基于当日远端 `main` 的 `70aa1fe`，本地分支 `codex/ipad-webfetch` 已构建并覆盖安装 1.1.0 (2) 个人开发版。公开 Beta 1 及发布资产未更新。重建此修复需同时更新工作台、Linux 系统盘和原生 App，单独重签旧包不包含修复。详见[联网复测与排查](../validation/ipad-network.md)。
+
+- 官方 WebFetch 在旧包缺少 Node DNS。已接入 Swift 匿名网页读取，保留官方地址和重定向检查。Linux 命令遵守调用方时限，原生命令面板支持 2 分钟。当前运行正常时，历史中断记录不再触发故障图标。
+- 在 iPad 上通过真实对话读取 GitHub 主干和网页标题。隔离工作区的 DNS、Git、npm、浅克隆、超过一分钟的拉取、快进更新 30 个文件和打开 README 均通过。最终包仅再修改状态提示，在默认工作区首次查询遇到 TLS 中断，单次 HTTP/1.1 和随后的默认查询均成功。已核对工作区内容与备份一致。没有待释放的写入锁，未重放旧命令。
+- 真机已回到正常启动的工作台，隔离测试目录和运行器已移除。个人 IPA 验签通过，892 个文件与安装输入逐一相同。Mac 版构建、`make doctor`、`make check` 和指定 Harness 依赖的 `make test` 通过，310 项通过，2 项可选联网测试跳过。
+- 后续在另一网络复查 GitHub TLS 间歇中断，在能解析出公网地址的 Mac 上重跑可选 WebFetch 测试。本机该项单跑遇到非公网解析结果，按规则拒绝。独立 UI 运行器未启动，跨一分钟用例已通过真机原生命令面板验证。新版本公开分发前须重新生成和复核发布资产。
+
+### 公开版本
 
 **1.1.0 (2) 已合入主干。** 2026-12-13，[PR #75](https://github.com/lvivvde/deepseek-harness-ipad/pull/75) 通过合并提交 [`c3a2268`](https://github.com/lvivvde/deepseek-harness-ipad/commit/c3a22687923986cdf8595065968ec503ab6fb326) 进入 `main`，[主干检查](https://github.com/lvivvde/deepseek-harness-ipad/actions/runs/49026110622)通过。公开标签 [v1.1.0-beta.1](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1) 固定在 `fa1f4c7`，与该合并提交相比仅交接和验收文档有差异。
 
@@ -80,7 +91,7 @@
 ## 已知缺口与技术约束
 
 - 能力声明的兼容限制：同项目 Linux 命令一次一条（`ONE_COMMAND_AT_A_TIME`），命令运行中进入后台会变成写者未知，需手动释放；`git.write` 只经 shell（`SHELL_ONLY`）。见 [能力声明](../design/capability-declaration.md)。
-- 模型 shell 工具单条命令上限为 60 秒，原生「运行命令」面板为 120 秒。iPad guest 采用单核解释执行，大型仓库克隆时间和空间需单独评估。
+- 当前源码中，原生「运行命令」面板单条上限为 120 秒，模型 shell 遵守调用方给出的时限，最长 600 秒。旧版 Linux 在 60 秒处提前终止命令。iPad guest 采用单核解释执行，大型仓库克隆时间和空间需单独评估。
 - 9P 共享模式 `none` 不能建 FIFO/socket；iPad 容器大小写不敏感，工作区须显式处理同名。
 - libslirp `listen(s,1)` 在 XNU 下积压溢出会 RST。
 - 私有 `pthread_fchdir_np` 只做启动检测，符号缺失时 Linux 插件不可用。
@@ -97,6 +108,7 @@
 
 全部在忽略的 `build/`，路径相对仓库根。原始证据不可贴聊天、提交或公开。
 
+- `build/ipad-network-20261226/` 留存本次联网复测和工作区备份，`signed2/` 是最终装机包。重建工作台和 guest 前的输入在 `before/`。此目录仅限本机使用。
 - `build/device-acceptance/local-settings.json`：私有签名设置（权限 600）；多设备时用 `selected-device-private.json`。
 - 清理时注意 `devicectl device copy to --remove-existing-content true` 的作用范围。此次指定 App 的 `tmp` 下单个测试子目录，命令返回错误 7000，复查发现同级的 WebKit GPU 临时目录也消失了。重启后 WebKit 自动重建该目录，网页、工作区与 Linux 状态复验通过。后续避免使用该选项清理共享父目录下的单个子目录。
 - `build/test-dependencies/harness/`、`build/worker-dependencies/`：固定官方依赖（`npm ci` 装出）。设置 `HARNESS_TEST_MODULES="$PWD/build/test-dependencies/harness/node_modules"` 后镜像构建测试不跳过。

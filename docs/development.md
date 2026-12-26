@@ -47,6 +47,8 @@ HARNESS_TEST_MODULES="$PWD/build/test-dependencies/harness/node_modules" make te
 
 另用 `HARNESS_LIVE_REGISTRY=1 node --test runtime/app/test_pnpm.mjs` 检查五个真实插件样本的安装和拒绝结果。该项访问 npm，不调用模型。1.1.0 的[验收记录](validation/native-startup-ipa.md)区分默认测试、可选联网测试和真机结果。
 
+可用 `HARNESS_LIVE_WEB_FETCH=1 swift test --package-path ios/HarnessApp --filter WebFetch` 检查 GitHub 返回的公开分支信息。这项检查不使用模型 Key，要求系统 DNS 返回公网地址。如果代理把域名解析成保留地址，原生读取会拒绝连接。参见 [iPad 联网复测与排查](validation/ipad-network.md)。
+
 在设备上操作前先读[连接说明](validation/ipad-device-automation.md)。[独立 UI 测试](../runtime/acceptance/ipad/README.md)使用已经签名并安装的 App，执行时会重启其进程。
 
 ## 凭据与签名

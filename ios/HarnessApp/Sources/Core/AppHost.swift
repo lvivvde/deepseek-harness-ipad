@@ -23,6 +23,7 @@ public final class AppHost: @unchecked Sendable {
     private let machine: GuestMachine
     private let gitScripts: [(name: String, source: String)]
     private let model: ModelGateway?
+    private let web = PublicWeb()
     /// Where the official Models page's key goes: sets it (empty clears) and answers whether one is held.
     /// Without it the operations report no key.
     private let modelKey: ((String?) -> Bool)?
@@ -114,6 +115,9 @@ public final class AppHost: @unchecked Sendable {
             case "model-key-state": return ["configured": modelKey?(nil) ?? false]
             case "model-open": return modelOpen(body)
             case "model-read": return modelRead(body)
+            case "web-lookup": return try web.lookup(body)
+            case "web-get": return try web.get(body)
+            case "web-cancel": return web.cancel(body)
             case "model-cancel":
                 if let id = body["streamId"] as? String { model?.cancel(id) }
                 return ["cancelled": true]

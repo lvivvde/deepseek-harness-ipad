@@ -143,6 +143,15 @@ final class AcceptanceUITests: XCTestCase {
         print("HARNESS_SAFE:quotedText=true,pwd=true,node=true,git=true")
     }
 
+    // A slow project operation must not be killed at the guest's former 60-second limit.
+    // Stay offline so a failed assertion cannot be due to a slow or unavailable remote.
+    func testNativeCommandSurvivesOneMinute() throws {
+        let app = try isolated()
+        command("sleep 63 && git --version", in: app)
+        XCTAssertTrue(app.staticTexts["command.result"].waitForExistence(timeout: 100))
+        XCTAssertTrue(app.staticTexts["command.output"].label.contains("git version"))
+    }
+
     func testNativeStop() throws {
         let app = try isolated()
         command("sleep 100", in: app)

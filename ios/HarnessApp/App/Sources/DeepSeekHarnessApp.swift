@@ -86,6 +86,7 @@ struct AppView: View {
     /// Small and out of the way of the composer; tinted when something needs the user.
     private var statusButton: some View {
         Button { showingStatus = true } label: {
+            let attention = model.needsAttention
             Image(systemName: attention ? "exclamationmark.triangle.fill" : "cpu")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(attention ? Color.orange : Color.secondary)
@@ -98,10 +99,6 @@ struct AppView: View {
         .padding(.trailing, 14)
         .padding(.bottom, 150)
         .opacity(model.webStarted ? 1 : 0)
-    }
-
-    private var attention: Bool {
-        model.sessionPhase == "BLOCKED" || model.diagnostic != nil || model.projects.contains { $0.writerUnknown }
     }
 }
 
@@ -152,7 +149,9 @@ struct StatusSheet: View {
                     .disabled(!model.workspacesReady || model.savingPreference)
                     if let diagnostic = model.diagnostic {
                         LabeledContent("上次失败", value: diagnostic)
-                        Text("关闭并重新打开 App 之前，Linux 保持关闭。").font(.caption).foregroundStyle(.secondary)
+                        if model.boundPhase == "FAILED" {
+                            Text("关闭并重新打开 App 之前，Linux 保持关闭。").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     if let failure = model.failure { Text(failure).foregroundStyle(.red).font(.caption) }
                 } header: { Text("Linux") } footer: {
@@ -210,7 +209,7 @@ struct StatusSheet: View {
         guard model.linux == "AVAILABLE" else {
             return model.linux == "LINUX_PRIVATE_SYMBOL_MISSING" ? "此系统不支持" : model.linux
         }
-        switch model.projects.first(where: { $0.id == model.boundProject })?.phase {
+        switch model.boundPhase {
         case "READY": return "就绪"
         case "PREPARING": return "正在启动"
         case "FAILED": return "失败"

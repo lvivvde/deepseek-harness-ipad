@@ -6,7 +6,8 @@ import {PassThrough} from 'node:stream';
 import path from 'node:path';
 import {existsSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {candidateIndex, patchTerminalClient, patchWorker} from './prepare.mjs';
+import {createRequire} from 'node:module';
+import {candidateIndex, loweringSource, patchTerminalClient, patchWebFetchProvider, patchWorker} from './prepare.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const bridge = 'const EXECUTABLES = new Map();\n' + ['worker-bridge.js', 'worker-pnpm.js', 'session-recovery.js']
@@ -405,6 +406,106 @@ test('every Worker anchor occurs exactly once in the fixed official Worker', {sk
 });
 
 
+
+// Exercise the official provider in a Worker with no Node DNS or Undici, just as on iPad.
+const modules = process.env.HARNESS_TEST_MODULES || path.join(here, '../../build/test-dependencies/harness/node_modules');
+const webEntry = path.resolve(modules, '@deepseek-ai/dsh-web-fetch-http/lib/index.js');
+const workerDeps = path.join(here, '../../build/worker-dependencies');
+const webSkip = (!existsSync(webEntry) || !existsSync(official)) && 'official web packages not prepared';
+function webProvider(answer, limits = {}) {
+  const {self} = load(answer);
+  self.__als = {pause: value => value, resume: value => value}; // No async-local state in this isolated Worker.
+  const runtime = path.join(workerDeps, 'node_modules/@deepseek-ai/dsh-experimental-webworker-runtime/lib');
+  const lower = vm.runInContext(loweringSource(workerDeps, runtime) + '\ncandidateLowerModuleSource', self);
+  const source = patchWebFetchProvider(readFileSync(webEntry, 'utf8'));
+  const {code} = lower({filename: webEntry, source});
+  const require = createRequire(webEntry);
+  const exports = {};
+  vm.runInContext('(function(exports, require) {\n' + code + '\n})', self)(exports, id => {
+    if (id === 'node:dns/promises') return {lookup() { throw Error('web-preview: node:dns/promises.lookup is not available in the worker host'); }};
+    if (id === 'undici') throw Error('Undici is unavailable in WebKit');
+    return require(id);
+  });
+  return new exports.HttpFetchProvider({timeoutMs: 2000, maxRedirects: 5, maxResponseBytes: 1024,
+    maxBodyChars: 256, userAgent: exports.DEFAULT_USER_AGENT, ...limits});
+}
+
+test('WebFetch in an iPad conversation can read the public project revision without a model key', {skip: webSkip}, async () => {
+  const url = 'https://api.github.com/repos/lvivvde/deepseek-harness-ipad/git/ref/heads/main';
+  const addresses = [{address: '140.82.114.6', family: 4}];
+  const provider = webProvider(body => {
+    if (body.operation === 'web-lookup' && body.hostname === 'api.github.com') return {addresses};
+    if (body.operation === 'web-get' && body.url === url && JSON.stringify(body.addresses) === JSON.stringify(addresses)) {
+      return {status: 200, headers: {'content-type': 'application/json'}, data: btoa('{"sha":"abc123"}')};
+    }
+    return {error: 'NO_OTHER_NETWORK_OR_CREDENTIALS'};
+  });
+  const result = await provider.fetch({url});
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.body.content, '{"sha":"abc123"}');
+  assert.equal(result.truncated, false);
+});
+
+test('WebFetch checks every address again on a same-origin redirect', {skip: webSkip}, async () => {
+  const url = 'https://example.com/';
+  const addresses = [{address: '93.184.216.34', family: 4}];
+  let lookups = 0, requests = 0;
+  const provider = webProvider(body => {
+    if (body.operation === 'web-lookup') {
+      return {addresses: ++lookups === 1 ? addresses : [...addresses, {address: '127.0.0.1', family: 4}]};
+    }
+    ++requests;
+    return {status: 302, headers: {location: '/new'}, data: ''};
+  });
+  await assert.rejects(provider.fetch({url}), {code: 'WEB_BLOCKED_URL'});
+  assert.equal(lookups, 2);
+  assert.equal(requests, 1);
+});
+
+test('WebFetch refuses cross-origin redirects and applies the upstream byte limit', {skip: webSkip}, async () => {
+  const url = 'https://example.com/';
+  let requests = 0;
+  const provider = webProvider(body => {
+    if (body.operation === 'web-lookup') return {addresses: [{address: '93.184.216.34', family: 4}]};
+    if (++requests === 1) return {status: 302, headers: {location: 'https://example.org/'}, data: ''};
+    if (requests === 2) return {status: 200, headers: {'content-type': 'text/plain', 'content-length': '6'}, data: ''};
+    return {status: 200, headers: {'content-type': 'text/plain'}, data: btoa('abcdef')};
+  }, {maxResponseBytes: 5});
+  await assert.rejects(provider.fetch({url}), {code: 'WEB_REDIRECT_BLOCKED'});
+  assert.equal(requests, 1);
+  await assert.rejects(provider.fetch({url}), {code: 'WEB_FETCH_TOO_LARGE'});
+  const result = await provider.fetch({url});
+  assert.equal(result.body.content, 'abcde');
+  assert.equal(result.truncated, true);
+});
+
+test('cancelling WebFetch ends the tool even if the current connection has not replied', {skip: webSkip}, async () => {
+  const controller = new AbortController();
+  let finish, request, cancelled;
+  const provider = webProvider(body => {
+    switch (body.operation) {
+      case 'web-lookup': return {addresses: [{address: '93.184.216.34', family: 4}]};
+      case 'web-get':
+        request = body.id;
+        return new Promise(resolve => { finish = resolve; });
+      case 'web-cancel': cancelled = body.id; return {};
+      default: return {error: 'UNEXPECTED_REQUEST'};
+    }
+  });
+  let error;
+  const pending = provider.fetch({url: 'https://example.com/'}, controller.signal).catch(e => { error = e; });
+  await tick();
+  assert.ok(request);
+  controller.abort();
+  await tick();
+  try {
+    assert.equal(cancelled, request);
+    assert.equal(error?.code, 'WEB_ABORTED');
+  } finally {
+    finish({error: 'WEB_ABORTED'});
+    await pending;
+  }
+});
 
 const terminalClient = path.join(here, '../../build/test-dependencies/harness/node_modules/@deepseek-ai/dsh-client-ui-sidebar-terminal/lib/client.terminal.js');
 test('the terminal pane exposes key row input while mounted', {skip: !existsSync(terminalClient) && 'official packages not prepared'}, () => {

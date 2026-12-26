@@ -791,6 +791,33 @@ function candidateSharp(input) {
   return pipeline;
 }
 
+// MARK: WebFetch (one anonymous hop at a time, independent of model and Linux)
+
+self.candidateWebLookup = async hostname => (await candidateNative('web-lookup', {hostname})).addresses;
+let candidateWebSequence = 0;
+self.candidateWebGet = async (url, addresses, headers, signal) => {
+  const id = `web-${candidateIdPrefix}-${++candidateWebSequence}`;
+  if (signal.aborted) throw signal.reason;
+  // The Swift bridge may still be waiting for a transport callback. The tool's
+  // own deadline and user cancellation must not wait for that callback.
+  let abort;
+  const cancelled = new Promise((_, reject) => { abort = reject; });
+  const cancel = () => {
+    abort(signal.reason);
+    candidateNative('web-cancel', {id}).catch(() => {});
+  };
+  signal.addEventListener('abort', cancel, {once: true});
+  try {
+    const request = candidateNative('web-get', {id, url: url.href, addresses, userAgent: headers['user-agent']});
+    const reply = await Promise.race([request, cancelled]);
+    if (signal.aborted) throw signal.reason;
+    const body = [204, 205, 304].includes(reply.status) ? null : candidateBytes(reply.data);
+    return {response: new Response(body, {status: reply.status, headers: reply.headers}), close: async () => {}};
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+};
+
 // MARK: Model (the official adapter parses, retries and cancels a body Swift streams in arrival order)
 
 const candidateFetch = globalThis.fetch.bind(globalThis);

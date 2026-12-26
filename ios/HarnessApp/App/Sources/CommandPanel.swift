@@ -26,10 +26,12 @@ struct CommandPanel: View {
                     if ready {
                         Label("Linux 就绪", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green).accessibilityIdentifier("command.ready")
-                    } else if let reason = project?.reason ?? model.diagnostic ?? model.failure {
-                        Text(reason).foregroundStyle(.orange)
                     } else if project?.writerUnknown == true {
                         Text("请先检查工作区写入状态").foregroundStyle(.orange)
+                    } else if model.boundPhase == "FAILED" {
+                        Text(project?.reason ?? model.diagnostic ?? "Linux 运行失败").foregroundStyle(.orange)
+                    } else if let reason = project?.reason ?? model.failure {
+                        Text(reason).foregroundStyle(.orange)
                     } else if model.workspacesReady && model.linux != "AVAILABLE" {
                         Text("Linux 不可用").foregroundStyle(.secondary)
                     } else {

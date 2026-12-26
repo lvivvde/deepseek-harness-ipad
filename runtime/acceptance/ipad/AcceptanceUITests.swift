@@ -178,6 +178,67 @@ final class AcceptanceUITests: XCTestCase {
         typeLetter()
     }
 
+    #if !targetEnvironment(simulator)
+    /// Start with the docked Pinyin keyboard enabled. Leave its candidate uncommitted.
+    func testWorkbenchPinyinShortcutClearance() throws {
+        let device = XCUIDevice.shared
+        let orientation = device.orientation
+        defer {
+            if (orientation.isPortrait || orientation.isLandscape) && orientation != device.orientation {
+                device.orientation = orientation
+            }
+        }
+        device.orientation = .landscapeLeft
+        let app = try isolated()
+        let page = workbench(app)
+        let editor = page.textViews.firstMatch
+        let keyboard = app.keyboards.firstMatch
+        let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
+        func docked() -> Bool {
+            key.waitForExistence(timeout: 5) && key.isHittable && keyboard.frame.height > 120
+                && abs(keyboard.frame.width - app.frame.width) <= 1
+        }
+        editor.tap()
+        guard docked() else { throw XCTSkip("请先在 iPad 上展开停靠的拼音全键盘。") }
+        key.tap()
+        let elements = app.descendants(matching: .any)
+        let candidate = elements.matching(NSPredicate(format: "label IN %@", ["啊", "阿", "吖"])).firstMatch
+        let pinyin = keyboard.keys.matching(NSPredicate(format: "label CONTAINS '拼'")).firstMatch
+        guard (candidate.waitForExistence(timeout: 2) && candidate.frame.midY >= page.frame.maxY - 3)
+                || pinyin.exists else { throw XCTSkip("未识别到拼音候选或拼音键。") }
+        XCTAssertTrue((editor.value as? String)?.lowercased().contains("a") == true)
+        device.orientation = .portrait
+        guard app.frame.height > app.frame.width, docked() else { throw XCTSkip("未能切到竖屏全键盘。") }
+        device.orientation = .landscapeLeft
+        guard app.frame.width > app.frame.height, docked() else { throw XCTSkip("未能恢复横屏全键盘。") }
+        keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.90)).tap()
+
+        // A zero-height keyboard element can outlive its keys. Look for the system shortcut itself.
+        let shortcut = elements.matching(NSPredicate(format: "label IN %@", ["Keyboard", "键盘", "拼"])).firstMatch
+        guard shortcut.waitForExistence(timeout: 5), shortcut.frame.midY > app.frame.maxY - 104,
+              !shortcut.frame.isEmpty, shortcut.frame.width < 82, shortcut.frame.height < 82,
+              !(keyboard.exists && keyboard.frame.height > 90), !(key.exists && key.isHittable) else {
+            throw XCTSkip("收起全键盘后未复现仅保留系统快捷栏的状态。")
+        }
+        let hint = elements.matching(identifier: "native.keyboardHint").firstMatch
+        XCTAssertTrue(hint.waitForExistence(timeout: 5))
+        XCTAssertTrue(hint.label.contains("显示键盘"))
+        XCTAssertTrue(!hint.frame.isEmpty && app.frame.contains(hint.frame))
+        XCTAssertTrue(shortcut.isHittable)
+        XCTAssertFalse(hint.frame.intersects(shortcut.frame))
+        var tools = ["native.compose", "native.files", "native.command", "native.status"]
+        if app.buttons["native.recover"].firstMatch.exists { tools.append("native.recover") }
+        for name in tools {
+            let tool = app.buttons[name].firstMatch
+            XCTAssertTrue(tool.waitForExistence(timeout: 5))
+            XCTAssertTrue(tool.isHittable, name)
+            XCTAssertFalse(tool.frame.intersects(page.frame), name)
+            XCTAssertFalse(tool.frame.intersects(hint.frame), name)
+            XCTAssertFalse(tool.frame.intersects(shortcut.frame), name)
+        }
+    }
+    #endif
+
     #if targetEnvironment(simulator)
     /// Simulated hardware keystrokes must not be inserted into the draft.
     func testNativeKeyboardShortcuts() throws {

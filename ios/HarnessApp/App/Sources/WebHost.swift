@@ -19,6 +19,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
     private(set) var keys: TerminalKeyRow!
     typealias KeyboardLayout = HarnessCore.KeyboardLayout
     var onKeyboardLayout: ((KeyboardLayout) -> Void)?
+    var onEditorFocus: ((Bool) -> Void)?
     var onWorkbenchDraft: ((String, String?) -> Void)?
     private var keyboardLayout = KeyboardLayout.hidden
     #endif
@@ -156,6 +157,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
         guard let origin else { return }
         #if os(iOS)
         keys.reset()
+        onEditorFocus?(false)
         #endif
         append(Data(#"{"event":"webcontent-terminated"}"#.utf8))
         onEvent?("webcontent-terminated")
@@ -218,7 +220,10 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
             return
         }
         if message.name == "terminalState" {
-            if trusted(message.frameInfo), let state = message.body as? [String: Any] { keys.update(state) }
+            if trusted(message.frameInfo), let state = message.body as? [String: Any] {
+                keys.update(state)
+                onEditorFocus?(state["editing"] as? Bool == true)
+            }
             return
         }
         #endif
@@ -248,16 +253,18 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
 
 #if os(iOS)
 extension WebHost: UIScrollViewDelegate {
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        onEditorFocus?(false)
+    }
+
     @objc private func keyboardChanged(_ notification: Notification) {
         guard let window = view.window else { return }
-        let layout: KeyboardLayout
-        if notification.name == UIResponder.keyboardDidHideNotification {
-            layout = .hidden
-        } else {
-            guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-            let localFrame = window.convert(frame, from: window.screen.coordinateSpace)
-            layout = KeyboardLayout(frame: localFrame, in: window.bounds)
-        }
+        let didHide = notification.name == UIResponder.keyboardDidHideNotification
+        let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+        guard didHide || frame != nil else { return }
+        let localFrame = window.convert(frame ?? .zero, from: window.screen.coordinateSpace)
+        let layout = didHide ? keyboardLayout.afterHide(frame: localFrame, in: window.bounds)
+                             : KeyboardLayout(frame: localFrame, in: window.bounds)
         guard layout != keyboardLayout else { return }
         let wasDocked = keyboardLayout == .docked
         keyboardLayout = layout

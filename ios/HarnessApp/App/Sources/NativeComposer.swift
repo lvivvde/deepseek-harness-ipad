@@ -231,6 +231,7 @@ struct NativeStart: ViewModifier {
     @State private var showingFiles = false
     @State private var showingCommand = false
     @State private var showingCopies = false
+    @State private var toolbarWidth: CGFloat = 0
     @AppStorage("preferNativeDraft") private var preferNativeDraft = false
     @State private var confirmingForget = false
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
@@ -238,6 +239,8 @@ struct NativeStart: ViewModifier {
     private let accent = Color(red: 0.24, green: 0.43, blue: 0.98)
 
     func body(content: Content) -> some View {
+        let placement = model.keyboardLayout.toolbar(width: toolbarWidth, editorFocused: model.webEditorFocused)
+        let systemInset = if case .raised = placement { false } else { model.keyboardLayout.occupiesBottom }
         content.overlay {
             if composer.visible {
                 GeometryReader { proxy in
@@ -266,28 +269,22 @@ struct NativeStart: ViewModifier {
                 .transition(.opacity)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolbarWidth = $0 }
         // A floating row intercepts taps on tall drafts before the keyboard
         // opens. Give tools their own space without replacing the WebView.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !composer.visible && model.previewURL == nil && model.keyboardLayout != .docked {
-                let shortcuts = model.keyboardLayout == .shortcuts
-                let maxLabelSize: DynamicTypeSize = shortcuts ? .xxxLarge : .accessibility5
-                ViewThatFits(in: .horizontal) {
-                    tools(spacing: 16).labelStyle(.titleAndIcon).fixedSize()
-                        .dynamicTypeSize(...maxLabelSize)
-                    tools(spacing: shortcuts ? 4 : 16).labelStyle(.iconOnly)
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                }
-                .buttonStyle(UtilityButtonStyle())
-                .frame(maxWidth: .infinity)
-                .background(.regularMaterial)
-                .overlay(alignment: .top) { Divider() }
+                toolbar(placement)
+                    .buttonStyle(UtilityButtonStyle())
+                    .frame(maxWidth: .infinity)
+                    .background(.regularMaterial)
+                    .overlay(alignment: .top) { Divider() }
             }
         }
         // A floating frame followed by didHide can leave the workbench's old
         // docked inset. The native draft can focus before WebHost exists, so
         // always let SwiftUI avoid the keyboard while that draft is visible.
-        .ignoresSafeArea(.keyboard, edges: composer.visible || model.keyboardLayout.occupiesBottom ? [] : .bottom)
+        .ignoresSafeArea(.keyboard, edges: composer.visible || systemInset ? [] : .bottom)
         .animation(reducedMotion ? nil : .easeOut(duration: 0.16), value: composer.visible)
         .sheet(isPresented: $showingCommand) { CommandPanel(model: model) }
         .sheet(isPresented: $showingFiles) { WorkspaceBrowser(model: model) }
@@ -299,9 +296,40 @@ struct NativeStart: ViewModifier {
         }
     }
 
+    @ViewBuilder private func toolbar(_ placement: KeyboardLayout.Toolbar) -> some View {
+        switch placement {
+        case .standard:
+            toolButtons(iconSpacing: 16)
+        case .sides(let width):
+            HStack(spacing: 0) {
+                keyboardHint.padding(.horizontal, 12).frame(width: width)
+                Spacer(minLength: 0)
+                toolButtons(iconSpacing: 4).padding(.horizontal, 12).frame(width: width)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        case .raised(let bottom):
+            // This inset replaces automatic avoidance for a short keyboard
+            // frame; otherwise a reported bar would be counted twice.
+            // Keep 236 points for five buttons, plus the hint and one gap.
+            let row = toolbarWidth >= 312 ? AnyLayout(HStackLayout(spacing: 4)) : AnyLayout(VStackLayout(spacing: 0))
+            row {
+                keyboardHint.frame(minWidth: 72)
+                toolButtons(iconSpacing: 4).layoutPriority(1)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .padding(.bottom, bottom)
+        }
+    }
+
+    private func toolButtons(iconSpacing: CGFloat) -> some View {
+        ViewThatFits(in: .horizontal) {
+            tools(spacing: 16).labelStyle(.titleAndIcon).fixedSize()
+            tools(spacing: iconSpacing).labelStyle(.iconOnly).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        }
+    }
+
     private func tools(spacing: CGFloat) -> some View {
         HStack(spacing: spacing) {
-            if model.keyboardLayout == .shortcuts { keyboardHint }
             Button { composer.show() } label: {
                 Label("草稿", systemImage: composer.text.isEmpty ? "square.and.pencil" : "pencil.and.list.clipboard")
                     .overlay(alignment: .topTrailing) {
@@ -321,7 +349,7 @@ struct NativeStart: ViewModifier {
     // A hardware keyboard can also leave the shortcut bar visible. Keep this
     // passive and in the same row so typing and focus stay with the workbench.
     private var keyboardHint: some View {
-        let instruction = "点快捷栏的「拼」或键盘图标，选「显示键盘」"
+        let instruction = "只剩快捷栏？点「拼」或键盘图标，选「显示键盘」"
         return ViewThatFits(in: .horizontal) {
             Text(instruction).fixedSize()
             Text("「拼」或键盘图标 → 显示键盘").fixedSize()

@@ -620,13 +620,13 @@ public enum MeasureProbe {
         let written = host.handle(["operation": "fs", "method": "write",
                                    "args": ["path": mount + "/vite-hmr.tar", "data": fixture.base64EncodedString()]])
         guard (written["value"] as? [String: Any])?["operation"] != nil else { throw AppError("FIXTURE_REFUSED") }
-        let gateway = try host.documents(for: id).tools.gateway
+        let currentLease = try host.leaseReader(for: id)
         let shell = try Shell(host, "acc-preview-" + runId, mount, timing)
         defer {
             // The exit marker can arrive before the prompt. A read may already have released
             // the lease, or closing may leave an unknown writer. Inspect the same project once.
             let closed = shell.close()
-            let lease = gateway.lease
+            let lease = currentLease()
             let unknown = lease?.state == .writerUnknown
             record["terminal.closed"] = closed
             record["terminal.leaseReleased"] = lease == nil
@@ -646,8 +646,8 @@ public enum MeasureProbe {
         guard install == 0 else { throw AppError("INSTALL_FAILED") }
         // A marker can precede the idle prompt. Let the normal read path settle the install
         // before starting Vite so that the native HMR edits cannot become held drafts.
-        shell.waitForLeaseEnd { gateway.lease?.state == .active }
-        if let lease = gateway.lease {
+        shell.waitForLeaseEnd { currentLease()?.state == .active }
+        if let lease = currentLease() {
             throw AppError(lease.state == .writerUnknown ? "WRITER_UNKNOWN" : "LEASE_BUSY")
         }
         let previewPassed = try previewServer(phase, host, mount, timing, &record)

@@ -210,6 +210,12 @@ public final class AppHost: @unchecked Sendable {
         return ProjectDocuments(id: projectID, tools: project.tools)
     }
 
+    /// Keep observing the same open project through terminal cleanup.
+    func leaseReader(for projectID: String) throws -> () -> Lease? {
+        guard let gateway = opened(projectID)?.gateway else { throw AppError("PROJECT_NOT_OPEN") }
+        return { gateway.lease }
+    }
+
     /// Native-only operation. A Worker request cannot trigger a project export.
     public func backupProject(_ id: String) throws -> ProjectBackup {
         guard let project = opened(id) else { throw AppError("PROJECT_NOT_OPEN") }
@@ -317,7 +323,7 @@ public final class AppHost: @unchecked Sendable {
     /// walk reaches them. Only the launch list is eligible for a demand open.
     private func openIfPending(_ path: String) throws {
         lock.lock()
-        let project = pending.values.first { path == $0.mount || path.hasPrefix($0.mount + "/") }
+        let project = pending.values.first { $0.contains(path: path) }
         lock.unlock()
         if let project { _ = try openProject(project) }
     }
@@ -327,7 +333,7 @@ public final class AppHost: @unchecked Sendable {
     private func tools(at path: String, missing: String) throws -> ProjectTools {
         try openIfPending(path)
         lock.lock(); defer { lock.unlock() }
-        if let match = open.values.first(where: { path == $0.project.mount || path.hasPrefix($0.project.mount + "/") }) { return match.tools }
+        if let match = open.values.first(where: { $0.project.contains(path: path) }) { return match.tools }
         guard !path.hasPrefix("/dsh/workspace/"), let any = open.values.min(by: { $0.project.name < $1.project.name }) else {
             throw ToolError(missing, "no open project")
         }
@@ -502,10 +508,8 @@ public final class AppHost: @unchecked Sendable {
     private func locate(_ cwd: String) throws -> (Open, String)? {
         try openIfPending(cwd)
         lock.lock(); defer { lock.unlock() }
-        for candidate in open.values {
-            let mount = candidate.project.mount
-            if cwd == mount { return (candidate, "/workspace") }
-            if cwd.hasPrefix(mount + "/") { return (candidate, "/workspace" + cwd.dropFirst(mount.count)) }
+        for candidate in open.values where candidate.project.contains(path: cwd) {
+            return (candidate, "/workspace" + cwd.dropFirst(candidate.project.mount.count))
         }
         return nil
     }

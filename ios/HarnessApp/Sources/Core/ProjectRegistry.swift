@@ -15,6 +15,10 @@ public struct AppProject: Codable, Equatable, Sendable {
     public let name: String
     public let pluginEnabled: Bool
     public var mount: String { "/dsh/workspace/" + name }
+
+    func contains(path: String) -> Bool {
+        path == mount || path.hasPrefix(mount + "/")
+    }
 }
 
 /// The App's projects under `<root>/projects/<id>/`: `project.json`, the native `workspace`,

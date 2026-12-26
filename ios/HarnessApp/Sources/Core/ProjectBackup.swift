@@ -4,16 +4,19 @@ import NativeWorkspace
 
 /// A local, offline copy. Only the user chooses whether it leaves the app.
 public struct ProjectBackup: Identifiable, Sendable {
-    public let id, name: String
+    // A UUID directory may contain multiple local archives.
+    public var id: String { directoryID + "/" + url.lastPathComponent }
+    fileprivate let directoryID: String
+    public let name: String
     public let url: URL
     public let created: Date
     public let size: Int64
 
-    fileprivate init(id: String, file: URL) throws {
+    fileprivate init(directoryID: String, file: URL) throws {
         let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .creationDateKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true, let bytes = values.fileSize,
               let date = values.creationDate, file.pathExtension == "dshbackup" else { throw AppError("BACKUP_INVALID") }
-        self.id = id
+        self.directoryID = directoryID
         name = file.deletingPathExtension().lastPathComponent
         url = file
         created = date
@@ -137,7 +140,7 @@ extension ProjectRegistry {
             let parent = backupRoot.appendingPathComponent(id, isDirectory: true)
             for entry in entries where entry.pathExtension == "dshbackup" {
                 let file = parent.appendingPathComponent(entry.lastPathComponent, isDirectory: false)
-                guard let copy = try? ProjectBackup(id: id, file: file),
+                guard let copy = try? ProjectBackup(directoryID: id, file: file),
                       files.isReadableFile(atPath: file.path) else {
                     unreadableCount += 1
                     continue
@@ -150,9 +153,9 @@ extension ProjectRegistry {
 
     /// Delete exactly the selected local file, never a user-selected provider URL.
     public func deleteBackup(_ backup: ProjectBackup) throws {
-        let parent = backupRoot.appendingPathComponent(backup.id, isDirectory: true)
+        let parent = backupRoot.appendingPathComponent(backup.directoryID, isDirectory: true)
         try Task.checkCancellation()
-        guard UUID(uuidString: backup.id) != nil, backup.url.deletingLastPathComponent() == parent,
+        guard UUID(uuidString: backup.directoryID) != nil, backup.url.deletingLastPathComponent() == parent,
               unlink(backup.url.path) == 0 else { throw AppError("BACKUP_DELETE_FAILED") }
         do {
             try archiveFault?(FaultPoint(.archive, .beforeSync))
@@ -175,7 +178,7 @@ extension ProjectRegistry {
             try WorkspaceArchive.write(store, to: building.appendingPathComponent(filename), metadata: metadata)
         }
         try publishArchiveDirectory(building.path, to: destination.path, warning: .saved)
-        do { return try ProjectBackup(id: id, file: destination.appendingPathComponent(filename)) }
+        do { return try ProjectBackup(directoryID: id, file: destination.appendingPathComponent(filename)) }
         catch { throw BackupSyncWarning.saved }
     }
 

@@ -134,6 +134,8 @@ final class BackupListingTests: XCTestCase {
         XCTAssertEqual(listing.unreadableCount, 0)
         XCTAssertEqual(Set(listing.copies.map(\.url)), [saved.url, sibling])
         let selected = try XCTUnwrap(listing.copies.first { $0.url == sibling })
+        XCTAssertNotEqual(selected.id, saved.id)
+        XCTAssertEqual(try launch().registry.backups().first { $0.url == sibling }?.id, selected.id)
         try app.registry.deleteBackup(selected)
         let remaining = try app.registry.backups()
         XCTAssertEqual(remaining.map(\.url), [saved.url])

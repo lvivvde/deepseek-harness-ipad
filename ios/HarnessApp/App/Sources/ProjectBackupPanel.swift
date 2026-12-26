@@ -95,8 +95,7 @@ struct ProjectBackupPanel: View {
                 case .loaded:
                     if copies.isEmpty { Text("还没有备份").foregroundStyle(.secondary) }
                 }
-                // Multiple archives can share the same local directory ID.
-                ForEach(copies, id: \.url) { copy in
+                ForEach(copies) { copy in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(copy.name).font(.headline)
                         Text(copy.created.formatted(date: .numeric, time: .standard) + " · " +

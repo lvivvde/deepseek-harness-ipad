@@ -42,6 +42,8 @@ public final class AppHost: @unchecked Sendable {
     private var openingLocks: [String: NSLock] = [:]
     private var pending: [String: AppProject] = [:]
     private var open: [String: Open] = [:]
+    /// The first successful launch mount stays fixed as background opens finish.
+    private var initialMount: String?
     /// The launcher stopped the VM itself; its exit must not replace the preparation failure's cause.
     private var stopping = false
     private var diagnostic: LinuxPlugin.Diagnostic?
@@ -77,7 +79,9 @@ public final class AppHost: @unchecked Sendable {
     public func handle(_ body: [String: Any]) -> [String: Any] {
         do {
             switch body["operation"] as? String {
-            case "projects": return ["projects": projects()]
+            case "projects":
+                lock.lock(); let mount = initialMount; lock.unlock()
+                return ["projects": projects(), "initialMount": mount as Any? ?? NSNull()]
             case "project-create":
                 guard let name = body["name"] as? String, let enabled = body["pluginEnabled"] as? Bool else { throw AppError("PROJECT_REFUSED") }
                 return ["project": entry(try registry.create(name: name, pluginEnabled: enabled))]
@@ -157,7 +161,7 @@ public final class AppHost: @unchecked Sendable {
     /// With an error handler, leave failed stores intact for explicit retry.
     /// Without it (batch tools and probes), keep the original fail-fast behavior.
     public func openInitialWorkspace(only name: String? = nil, onFailure: ((String) -> Void)? = nil) throws -> [String] {
-        lock.lock(); pending.removeAll(); lock.unlock()
+        lock.lock(); pending.removeAll(); initialMount = nil; lock.unlock()
         var projects = registry.projects
         if projects.isEmpty {
             // A missing catalog entry is not a first run. Do not give an old
@@ -174,9 +178,10 @@ public final class AppHost: @unchecked Sendable {
             }
         }
         var candidates = projects[...]
+        var first: String?
         while let project = candidates.popFirst() {
             do {
-                _ = try openProject(project)
+                first = try openProject(project).mount
                 break
             } catch {
                 guard let onFailure else { throw error }
@@ -184,6 +189,7 @@ public final class AppHost: @unchecked Sendable {
             }
         }
         lock.lock(); defer { lock.unlock() }
+        initialMount = first
         let remaining = candidates.filter { open[$0.id] == nil }
         for project in remaining { pending[project.id] = project }
         return remaining.map(\.id)

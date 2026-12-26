@@ -111,6 +111,23 @@ export function patchTerminalClient(client) {
   return replaceOnce(client, 'xterm.dispose();', 'delete xterm.element.harnessTerminalInput;\n\t\t\t\t\txterm.dispose();', 'terminal dispose');
 }
 
+// The registry dates a workspace when it is registered. Background opens
+// therefore look newer than real conversations on the next cold launch.
+// Preserve the client's saved selection and its own recency/tie-breaking rules.
+function startupWorkspace(items, sessions, recentWorkspace) {
+  const initial = items.find(item => item.path === globalThis.candidateInitialWorkspace);
+  if (!initial) return recentWorkspace(items, sessions);
+  const used = items.filter(item => item.sessionIds.some(id => sessions[id] !== undefined));
+  return used.length ? recentWorkspace(used, sessions) : initial.workspaceId;
+}
+
+export function patchWorkspaceClient(client) {
+  return replaceOnce(client,
+    'let target = workspace?.workspaceId ?? recentWorkspace(workspaces.items, sessions.byId);',
+    'let target = workspace?.workspaceId ?? (' + startupWorkspace.toString()
+      + ')(workspaces.items, sessions.byId, recentWorkspace);', 'workspace startup selection');
+}
+
 // Injected into the official editor's root listener. setDraft is the same synchronous Lexical
 // operation as a restored draft. No synthetic keyboard events, clipboard, send or DOM writes.
 export function acceptNativeDraft(runtime, root, text) {
@@ -296,22 +313,27 @@ function generate(harness, workerDependencies, scratch, out) {
   if (dumped.status !== 0) throw new Error('official config dump failed');
   const config = dumped.stdout;
 
-  // The packer derives sourceURL labels relative to resolveFrom. Keep the registry's
-  // client and invariant scripts at their original paths by linking only the siblings
-  // of the two directories we need to stage, never writing through a dependency link.
+  // The packer derives sourceURL labels relative to resolveFrom. Stage edited
+  // packages at their original paths and link only their unmodified siblings.
   const modules = join(scratch, 'node_modules');
-  for (const [folder, except] of [['', '@deepseek-ai'], ['@deepseek-ai', 'dsh-client-modules']]) {
+  const clients = [
+    ['dsh-client-modules', 'index.js', patchClientModules],
+    ['dsh-client-ui-workspace', 'client.js', patchWorkspaceClient],
+  ];
+  for (const [folder, except] of [['', ['@deepseek-ai']], ['@deepseek-ai', clients.map(([name]) => name)]]) {
     const installed = join(harness, 'node_modules', folder);
     const staged = join(modules, folder);
     mkdirSync(staged);
     for (const name of readdirSync(installed)) {
-      if (name !== except) symlinkSync(join(installed, name), join(staged, name));
+      if (!except.includes(name)) symlinkSync(join(installed, name), join(staged, name));
     }
   }
-  const clientModules = join(modules, '@deepseek-ai/dsh-client-modules');
-  cpSync(join(harness, 'node_modules/@deepseek-ai/dsh-client-modules'), clientModules, {recursive: true, dereference: true});
-  const modulesEntry = join(clientModules, 'lib/index.js');
-  writeFileSync(modulesEntry, patchClientModules(readFileSync(modulesEntry, 'utf8')));
+  for (const [name, script, patch] of clients) {
+    const copy = join(modules, '@deepseek-ai', name);
+    cpSync(join(harness, 'node_modules/@deepseek-ai', name), copy, {recursive: true, dereference: true});
+    const entry = join(copy, 'lib', script);
+    writeFileSync(entry, patch(readFileSync(entry, 'utf8')));
+  }
   const workspaces = new Map();
   for (const name of readdirSync(join(modules, '@deepseek-ai'))) {
     const directory = join(modules, '@deepseek-ai', name);

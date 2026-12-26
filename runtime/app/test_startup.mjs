@@ -8,7 +8,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import vm from 'node:vm';
 
 function page() {
-  const logs = [], frames = [], listeners = {};
+  const logs = [], frames = [], listeners = {}, replies = [];
   let element, changed;
   const window = {
     webkit: {messageHandlers: {log: {postMessage(entry) { logs.push(entry.event); }}}},
@@ -22,7 +22,10 @@ function page() {
       return selector.includes('[data-composer-input]') ? element : null;
     },
   };
-  class Worker { addEventListener(name, fn) { listeners[name] = fn; } }
+  class Worker {
+    addEventListener(name, fn) { listeners[name] = fn; }
+    postMessage(data) { replies.push(data); }
+  }
   class MutationObserver {
     constructor(callback) { changed = callback; }
     observe() {}
@@ -36,11 +39,40 @@ function page() {
   });
   return {
     logs, window,
+    async projects(result) {
+      window.webkit.messageHandlers.native = {postMessage: async () => JSON.stringify(result)};
+      listeners.message({data: {t: 'candidate-native', id: 1, body: {operation: 'projects'}}, stopImmediatePropagation() {}});
+      await new Promise(resolve => setImmediate(resolve));
+      return JSON.parse(JSON.stringify(replies.at(-1).result));
+    },
     mount(el) { element = el; changed?.(); },
     install() { listeners.message({data: {t: 'candidate-log', event: 'installed'}, stopImmediatePropagation() {}}); },
     paint() { for (const fn of frames.splice(0)) fn(); },
   };
 }
+
+test('the page keeps only the initial open mount as the startup hint, including after registration retries', async () => {
+  const app = page();
+  const active = '/dsh/workspace/selected', later = '/dsh/workspace/secondary';
+  const projects = [{mount: active, open: true}, {mount: later, open: false}];
+  await app.projects({projects, initialMount: later});
+  assert.equal(app.window.candidateInitialWorkspace, undefined);
+  const reply = {projects, initialMount: active};
+  assert.deepEqual(await app.projects(reply), reply);
+  assert.equal(app.window.candidateInitialWorkspace, active);
+  assert.equal(Reflect.set(app.window, 'candidateInitialWorkspace', later), false);
+  projects[1].open = true;
+  await app.projects({projects, initialMount: later});
+  assert.equal(app.window.candidateInitialWorkspace, active);
+});
+
+test('a page that cannot expose the optional startup hint still delivers the catalog to the Worker', async () => {
+  const app = page();
+  Object.preventExtensions(app.window);
+  const initialMount = '/dsh/workspace/selected';
+  const reply = {projects: [{mount: initialMount, open: true}], initialMount};
+  assert.deepEqual(await app.projects(reply), reply);
+});
 
 test('first usable workspace is measured only after the official composer is mounted and painted', () => {
   const app = page();
@@ -168,7 +200,61 @@ function scratch(t) {
 const modules = resolve(process.env.HARNESS_TEST_MODULES ||
   fileURLToPath(new URL('../../build/test-dependencies/harness/node_modules', import.meta.url)));
 const registryFile = join(modules, '@deepseek-ai/dsh-client-modules/lib/index.js');
+const workspaceClient = join(modules, '@deepseek-ai/dsh-client-ui-workspace/lib/client.js');
 const workerBuffer = new URL('../../build/worker-dependencies/node_modules/buffer/index.js', import.meta.url);
+
+// Run the installed navigation service against ready Workspace and Session feeds.
+// Observe which conversation the official client retains for its main view.
+async function selectedSession(source, {items, byId = {}, saved = {}, initialMount}) {
+  const start = source.indexOf('var UiWorkspaceService = class ');
+  const end = source.indexOf('//#endregion', start);
+  assert.ok(start >= 0 && end > start);
+  const Service = vm.runInNewContext(source.slice(start, end) + '\nUiWorkspaceService', {
+    AbortController, AbortSignal, candidateInitialWorkspace: initialMount,
+    _deepseek_ai_cordis: {Service: class { constructor(ctx) { this.ctx = ctx; } }},
+    _deepseek_ai_dsh_client_store: {createSnapshotStore: () => ({getSnapshot: () => saved, set() {}})},
+  });
+  const ctx = {effect: fn => fn(), layout: {beginNavigation: () => new AbortController().signal}};
+  const list = state => ({getSnapshot: () => ({phase: 'ready', ...state}), subscribe() {}});
+  let selected;
+  new Service(ctx, {}, {list: list({items, archivedSessionIds: []})}, {
+    list: list({ids: Object.keys(byId), byId}),
+    create: async ({workspaceId, sessionId}) => sessionId ?? 'new-' + workspaceId,
+    retain: id => { selected = id; return {sessionId: id}; },
+    subagentAddress() {},
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  return selected;
+}
+
+test('background registration of empty projects preserves the startup workspace and official conversation selection',
+  {skip: !existsSync(workspaceClient) && 'official workspace client not prepared'}, async () => {
+    const {patchWorkspaceClient} = await import('./prepare.mjs');
+    const source = readFileSync(workspaceClient, 'utf8');
+    const items = ['secondary-c', 'secondary-b', 'selected'].map((workspaceId, index) => ({
+      workspaceId, path: '/dsh/workspace/' + workspaceId, sessionIds: [], createdAt: new Date(3000 - index * 1000).toISOString(),
+    }));
+    const launch = {items, initialMount: items[2].path};
+    assert.equal(await selectedSession(source, launch), 'new-secondary-c');
+    const patched = patchWorkspaceClient(source);
+    assert.equal(await selectedSession(patched, launch), 'new-selected');
+    assert.equal(await selectedSession(patched, {items}), 'new-secondary-c');
+    assert.equal(await selectedSession(patched, {items, initialMount: '/dsh/workspace/missing'}), 'new-secondary-c');
+
+    items[1].sessionIds.push('newer');
+    items[2].sessionIds.push('saved');
+    const byId = {
+      newer: {id: 'newer', updatedAt: 2200, cwd: items[1].path, blank: true},
+      saved: {id: 'saved', updatedAt: 1100, cwd: items[2].path, blank: false},
+    };
+    assert.equal(await selectedSession(patched, {...launch, byId}), 'newer');
+    assert.equal(await selectedSession(patched, {...launch, byId, saved: {sessionId: 'saved'}}), 'saved');
+    byId.saved.blank = true;
+    assert.equal(await selectedSession(patched, {...launch, byId, saved: {sessionId: 'saved'}}), 'saved');
+    assert.equal(await selectedSession(patched, {...launch, byId, saved: {sessionId: 'missing'}}), 'newer');
+    assert.throws(() => patchWorkspaceClient(''), /Upstream anchor changed/);
+    assert.throws(() => patchWorkspaceClient(source + source), /Upstream anchor changed/);
+  });
 
 test('script conversion respects byte views and the Worker Buffer rules for malformed UTF-8',
   {skip: !existsSync(workerBuffer) && 'Worker Buffer not prepared'}, async () => {

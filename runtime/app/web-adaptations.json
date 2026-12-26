@@ -28,5 +28,6 @@
   "plugin-install-anchor",
   "plugin-builtin-check",
   "terminal-key-row-input",
-  "native-client-script-utf8"
+  "native-client-script-utf8",
+  "workspace-startup-selection"
 ]

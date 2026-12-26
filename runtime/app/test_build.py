@@ -21,10 +21,12 @@ class PreparedWeb(unittest.TestCase):
     @unittest.skipUnless((web / 'vfs-image.tar.gz').is_file(), 'run make web to check the packed scripts')
     def testClientModuleScriptsKeepTheirOfficialDebuggerPaths(self):
         with tarfile.open(self.web / 'vfs-image.tar.gz', 'r:gz') as image:
-            for script in ('index.js', 'client.js', 'invariant.js'):
-                name = 'node_modules/@deepseek-ai/dsh-client-modules/lib/' + script
-                source = image.extractfile(name).read()
-                self.assertTrue(source.endswith(b'//# sourceURL=' + name.encode()), name)
+            for package, scripts in [('dsh-client-modules', ('index.js', 'client.js', 'invariant.js')),
+                                     ('dsh-client-ui-workspace', ('index.js', 'client.js'))]:
+                for script in scripts:
+                    name = f'node_modules/@deepseek-ai/{package}/lib/{script}'
+                    source = image.extractfile(name).read()
+                    self.assertTrue(source.endswith(b'//# sourceURL=' + name.encode()), name)
 
 
 class Guards(unittest.TestCase):
@@ -141,6 +143,7 @@ class Guards(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'WEB_ADAPTATIONS_REFUSED'):
             build.validate_web(self.web)
         self.assertIn('native-client-script-utf8', reviewed)
+        self.assertIn('workspace-startup-selection', reviewed)
         self.assertEqual(len(reviewed), len(set(reviewed)))
         for changed in (reviewed[:-1], reviewed + ['unknown'], reviewed + reviewed[:1], list(reversed(reviewed))):
             with self.subTest(adaptations=changed):

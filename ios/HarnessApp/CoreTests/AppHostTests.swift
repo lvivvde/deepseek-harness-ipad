@@ -213,10 +213,12 @@ final class AppHostTests: XCTestCase {
         var failures: [String] = []
         XCTAssertEqual(try app.openInitialWorkspace(only: broken.name) { failures.append($0) }, [])
         XCTAssertEqual(failures, [broken.id])
+        XCTAssertNil(app.handle(["operation": "projects"])["initialMount"] as? String)
         XCTAssertThrowsError(try app.documents(for: healthy.id))
         failures.removeAll()
         XCTAssertEqual(try app.openInitialWorkspace { failures.append($0) }, [later.id])
         XCTAssertEqual(failures, [broken.id])
+        XCTAssertEqual(app.handle(["operation": "projects"])["initialMount"] as? String, healthy.mount)
         XCTAssertNoThrow(try app.documents(for: healthy.id))
         XCTAssertThrowsError(try app.documents(for: broken.id))
         XCTAssertEqual(app.handle(["operation": "status"])["boundProject"] as? String, healthy.id)
@@ -233,7 +235,9 @@ final class AppHostTests: XCTestCase {
         try app.registry.preferLinux(beta.id)
         let remaining = try app.openInitialWorkspace()
         XCTAssertEqual(remaining, [alpha.id, gamma.id])
-        let rows = try XCTUnwrap(app.handle(["operation": "projects"])["projects"] as? [[String: Any]])
+        let launch = app.handle(["operation": "projects"])
+        XCTAssertEqual(launch["initialMount"] as? String, beta.mount)
+        let rows = try XCTUnwrap(launch["projects"] as? [[String: Any]])
         XCTAssertEqual(rows.compactMap { $0["name"] as? String }, ["Alpha", "Beta", "Gamma"])
         XCTAssertEqual(rows.compactMap { $0["open"] as? Bool }, [false, true, false])
         XCTAssertEqual(app.handle(["operation": "status"])["boundProject"] as? String, beta.id)
@@ -246,6 +250,7 @@ final class AppHostTests: XCTestCase {
         XCTAssertEqual(try active.read("notes.md").text, "selected")
         XCTAssertTrue(try app.documents(for: alpha.id).list().isEmpty)
         XCTAssertTrue(try app.documents(for: gamma.id).list().isEmpty)
+        XCTAssertEqual(app.handle(["operation": "projects"])["initialMount"] as? String, beta.mount)
         XCTAssertEqual(app.handle(["operation": "status"])["boundProject"] as? String, beta.id)
     }
 

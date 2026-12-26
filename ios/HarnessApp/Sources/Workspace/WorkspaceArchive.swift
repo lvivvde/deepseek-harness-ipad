@@ -240,7 +240,8 @@ public enum WorkspaceArchive {
                 try writeAll(fd, input.read(n))
                 left -= n
             }
-            guard fchmod(fd, item.mode) == 0, fsync(fd) == 0 else { throw Failure.io }
+            guard fchmod(fd, item.mode) == 0 else { throw Failure.io }
+            try fullSync(fd)
         }
         var extra: UInt8 = 0
         guard try bytes(input.fd, 32) == Data(input.digest.finalize()), Darwin.read(input.fd, &extra, 1) == 0 else {
@@ -254,8 +255,10 @@ public enum WorkspaceArchive {
             let fd = withCName(name) { openat(parent, $0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) }
             guard fd >= 0 else { throw Failure.io }
             defer { close(fd) }
-            guard fchmod(fd, item.mode) == 0, fsync(fd) == 0 else { throw Failure.io }
+            guard fchmod(fd, item.mode) == 0 else { throw Failure.io }
+            try fullSync(fd)
         }
+        try fullSyncDirectory(state)
         try fullSync(root)
         return metadata
     }

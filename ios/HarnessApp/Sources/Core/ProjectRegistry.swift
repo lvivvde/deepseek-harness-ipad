@@ -25,8 +25,15 @@ public final class ProjectRegistry: @unchecked Sendable {
     private var known: [AppProject] = []
     private var preference: String?
 
-    public init(root: String) throws {
+    let archiveFault: FaultHook?
+
+    public convenience init(root: String) throws {
+        try self.init(root: root, archiveFault: nil)
+    }
+
+    package init(root: String, archiveFault: FaultHook?) throws {
         self.root = root
+        self.archiveFault = archiveFault
         try FileManager.default.createDirectory(atPath: root + "/projects", withIntermediateDirectories: true)
         try FileManager.default.createDirectory(atPath: scratch, withIntermediateDirectories: true)
         for id in try FileManager.default.contentsOfDirectory(atPath: root + "/projects") where UUID(uuidString: id) != nil {
@@ -93,10 +100,9 @@ public final class ProjectRegistry: @unchecked Sendable {
     func publishRestored(_ project: AppProject, from staging: String) throws {
         lock.lock(); defer { lock.unlock() }
         guard !known.contains(where: { $0.name == project.name }) else { throw AppError("PROJECT_NAME_TAKEN") }
-        guard renameatx_np(AT_FDCWD, staging, AT_FDCWD, directory(project), UInt32(RENAME_EXCL)) == 0 else {
-            throw AppError("BACKUP_IO")
+        try publishArchiveDirectory(staging, to: directory(project), warning: .restored(project)) {
+            known.append(project)
         }
-        known.append(project)
     }
 
     static func validate(name: String) throws {

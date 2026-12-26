@@ -54,7 +54,7 @@ struct ProjectBackupPanel: View {
                 }
             }
             .interactiveDismissDisabled(activity != nil)
-            .alert("操作未完成", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            .alert("工作区备份", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
                 Button("好", role: .cancel) {}
             } message: { Text(problem ?? "") }
         }
@@ -111,11 +111,10 @@ struct ProjectBackupPanel: View {
                presenting: deleting) { copy in
             Button("取消", role: .cancel) {}
             Button("删除备份", role: .destructive) {
-                do {
-                    try host.registry.deleteBackup(copy)
+                run("正在删除备份…", { [host] in try host.registry.deleteBackup(copy) }) { _ in
                     copies.removeAll { $0.id == copy.id }
                     notice = nil
-                } catch { problem = "无法删除所选备份。" }
+                }
             }
         } message: { copy in Text("只删除「\(copy.name)」的这份副本。项目和已导出的文件不受影响。") }
     }
@@ -207,6 +206,19 @@ struct ProjectBackupPanel: View {
             switch result {
             case .success(let value): then(value)
             case .failure(let error) where error is CancellationError: break
+            case .failure(let warning as BackupSyncWarning):
+                switch warning {
+                case .saved:
+                    problem = "已生成备份，但无法确认保存结果。请保留原工作区，重启后检查备份。"
+                    reload()
+                case .removed:
+                    problem = "这份备份已从列表移除，但无法确认删除结果。请在重启后检查。"
+                    reload()
+                case .restored(let project):
+                    source = nil
+                    problem = "已创建「\(project.name)」，但未确认写入磁盘。请保留原备份，重启后先检查这个工作区。"
+                    model.openWorkspace(project.id) { _ in }
+                }
             case .failure(let error):
                 switch (error as? AppError)?.code {
                 case "WORKSPACE_LEASE_BUSY": problem = "工作区正在写入，等命令结束后再备份。"
@@ -215,6 +227,7 @@ struct ProjectBackupPanel: View {
                 case "BACKUP_UNSUPPORTED": problem = "工作区包含不支持的特殊文件或链接，无法完整复制。"
                 case "BACKUP_DRAFT_INCOMPLETE": problem = "有文件草稿缺失或损坏，无法完整备份。"
                 case "BACKUP_CHANGED": problem = "读取时项目发生变化，请停止修改后重试。"
+                case "BACKUP_DELETE_FAILED": problem = "无法删除所选备份。"
                 case "BACKUP_TOO_LARGE": problem = "项目条目、目录深度或草稿大小超过备份上限。"
                 case "PROJECT_NAME_TAKEN": problem = "已有同名工作区，请换一个名称。"
                 case "PROJECT_NAME_REFUSED": problem = "名称最多 64 个 UTF-8 字节，不能以点开头或包含斜杠、控制字符。"

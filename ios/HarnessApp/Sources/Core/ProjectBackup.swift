@@ -21,6 +21,14 @@ public struct ProjectBackup: Identifiable, Sendable {
     }
 }
 
+/// A change is already visible, but its directory entry was not confirmed
+/// durable. Retrying the whole operation can create an unwanted second copy.
+public enum BackupSyncWarning: Error {
+    case saved
+    case restored(AppProject)
+    case removed
+}
+
 private struct Settings: Codable {
     let pluginEnabled: Bool
 }
@@ -47,6 +55,26 @@ private func archiveOperation<T>(_ body: () throws -> T) throws -> T {
 extension ProjectRegistry {
     private var backupRoot: URL { URL(fileURLWithPath: root).appendingPathComponent("backups", isDirectory: true) }
 
+    /// Only complete directories become visible. The caller updates its live
+    /// index at rename time, even when syncing the final name fails.
+    func publishArchiveDirectory(_ staging: String, to path: String, warning: BackupSyncWarning,
+                                 onPublish: () -> Void = {}) throws {
+        try fullSyncDirectory(staging)
+        try fullSyncDirectory(root) // projects/ or backups/ may itself be new
+        try archiveFault?(FaultPoint(.archive, .beforeRename))
+        try Task.checkCancellation()
+        guard renameatx_np(AT_FDCWD, staging, AT_FDCWD, path, UInt32(RENAME_EXCL)) == 0 else {
+            throw AppError("BACKUP_IO")
+        }
+        onPublish()
+        do {
+            try archiveFault?(FaultPoint(.archive, .afterRename))
+            try fullSyncDirectory((path as NSString).deletingLastPathComponent)
+        } catch {
+            throw warning
+        }
+    }
+
     public func backups() throws -> [ProjectBackup] {
         let files = FileManager.default
         guard files.fileExists(atPath: backupRoot.path) else { return [] }
@@ -67,9 +95,14 @@ extension ProjectRegistry {
     /// Delete exactly the selected local file, never a user-selected provider URL.
     public func deleteBackup(_ backup: ProjectBackup) throws {
         let parent = backupRoot.appendingPathComponent(backup.id, isDirectory: true)
+        try Task.checkCancellation()
         guard UUID(uuidString: backup.id) != nil, backup.url.deletingLastPathComponent() == parent,
               unlink(backup.url.path) == 0 else { throw AppError("BACKUP_DELETE_FAILED") }
-        _ = rmdir(parent.path)
+        do {
+            try archiveFault?(FaultPoint(.archive, .beforeSync))
+            try fullSyncDirectory(parent.path)
+            if rmdir(parent.path) == 0 { try fullSyncDirectory(backupRoot.path) }
+        } catch { throw BackupSyncWarning.removed }
     }
 
     func makeBackup(_ project: AppProject, store: WorkspaceStore) throws -> ProjectBackup {
@@ -85,9 +118,9 @@ extension ProjectRegistry {
         try archiveOperation {
             try WorkspaceArchive.write(store, to: building.appendingPathComponent(filename), metadata: metadata)
         }
-        try Task.checkCancellation()
-        try files.moveItem(at: building, to: destination)
-        return try ProjectBackup(id: id, file: destination.appendingPathComponent(filename))
+        try publishArchiveDirectory(building.path, to: destination.path, warning: .saved)
+        do { return try ProjectBackup(id: id, file: destination.appendingPathComponent(filename)) }
+        catch { throw BackupSyncWarning.saved }
     }
 
     /// Prepare a fresh root off the registry's visible path. Never adopt a
@@ -106,6 +139,7 @@ extension ProjectRegistry {
         }
         let project = AppProject(id: id, name: name, pluginEnabled: settings.pluginEnabled)
         guard chmod(workspace, project.pluginEnabled ? 0o755 : 0o700) == 0 else { throw AppError("BACKUP_IO") }
+        try fullSyncDirectory(workspace)
         try Self.durableWrite(try JSONEncoder().encode(project), to: temp + "/project.json")
         try Task.checkCancellation()
         try publishRestored(project, from: temp)

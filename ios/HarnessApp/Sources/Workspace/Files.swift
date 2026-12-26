@@ -20,6 +20,14 @@ func fullSync(_ descriptor: Int32) throws {
     if fsync(descriptor) != 0 { throw WorkspaceError.io("fsync", errno) }
 }
 
+/// Confirm a directory entry created or renamed in the App's private store.
+package func fullSyncDirectory(_ path: String) throws {
+    let fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+    guard fd >= 0 else { throw WorkspaceError.io("directory", errno) }
+    defer { close(fd) }
+    try fullSync(fd)
+}
+
 func writeAll(_ descriptor: Int32, _ data: Data) throws {
     try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
         var offset = 0

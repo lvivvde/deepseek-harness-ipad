@@ -16,6 +16,52 @@ final class ProjectBackupTests: XCTestCase {
         return AppHost(registry: registry, machine: AppHostTests.FakeMachine(), availability: .available, gitScripts: [])
     }
 
+    func testSyncFailureAfterPublishKeepsOneVisibleProjectAndReportsTheUnconfirmedSave() throws {
+        let app = try launch()
+        let source = try app.registry.create(name: "原件", pluginEnabled: false)
+        try app.openWorkspaces()
+        _ = try app.documents(for: source.id).create("notes", text: "one")
+        let saved = try app.backupProject(source.id)
+        let path = root.appendingPathComponent("second").path
+        let target = try ProjectRegistry(root: path, archiveFault: { point in
+            if point.stage == .afterRename { throw WorkspaceError.io("directory sync", EIO) }
+        })
+        do {
+            _ = try target.restoreBackup(from: saved.url, as: "新项目")
+            XCTFail("The final directory sync failed")
+        } catch BackupSyncWarning.restored(let restored) {
+            XCTAssertEqual(target.projects, [restored])
+            let reopened = try launch("second")
+            XCTAssertEqual(reopened.registry.projects, [restored])
+            try reopened.openWorkspaces()
+            XCTAssertEqual(try reopened.documents(for: restored.id).read("notes").text, "one")
+            XCTAssertThrowsError(try target.restoreBackup(from: saved.url, as: "新项目")) {
+                XCTAssertEqual($0 as? AppError, AppError("PROJECT_NAME_TAKEN"))
+            }
+        }
+    }
+
+    func testLocalBackupReflectsPublishedCopyWhenDirectorySyncFails() throws {
+        let path = root.appendingPathComponent("source").path
+        let registry = try ProjectRegistry(root: path, archiveFault: { point in
+            if point.stage == .afterRename { throw WorkspaceError.io("directory sync", EIO) }
+        })
+        let app = AppHost(registry: registry, machine: AppHostTests.FakeMachine(), availability: .available, gitScripts: [])
+        let project = try registry.create(name: "要备份的项目", pluginEnabled: false)
+        try app.openWorkspaces()
+        _ = try app.documents(for: project.id).create("original", text: "preserved")
+        XCTAssertThrowsError(try app.backupProject(project.id)) { error in
+            XCTAssertTrue(error is BackupSyncWarning)
+        }
+        let next = try launch()
+        let copies = try next.registry.backups()
+        XCTAssertEqual(copies.count, 1)
+        let saved = try XCTUnwrap(copies.first)
+        let copy = try next.registry.restoreBackup(from: saved.url, as: "可读的副本")
+        try next.openWorkspaces()
+        XCTAssertEqual(try next.documents(for: copy.id).read("original").text, "preserved")
+    }
+
     func testRestoreToANewProjectKeepsUncommittedFilesWithoutChangingTheOriginal() throws {
         let app = try launch()
         let source = try app.registry.create(name: "随手记", pluginEnabled: false)
@@ -104,6 +150,22 @@ final class ProjectBackupTests: XCTestCase {
         XCTAssertEqual(try opened.draftData(saved.id), Data("proposal".utf8))
         XCTAssertNil(opened.lease)
         XCTAssertEqual(try opened.audit(), [])
+    }
+
+    func testDeletingABackupReportsUnconfirmedRemovalWithoutLosingOtherCopies() throws {
+        let app = try launch()
+        let source = try app.registry.create(name: "原项目", pluginEnabled: false)
+        try app.openWorkspaces()
+        let first = try app.backupProject(source.id)
+        let retained = try app.backupProject(source.id)
+        let registry = try ProjectRegistry(root: app.registry.root, archiveFault: { point in
+            if point.stage == .beforeSync { throw WorkspaceError.io("directory sync", EIO) }
+        })
+        XCTAssertThrowsError(try registry.deleteBackup(first)) { error in
+            XCTAssertTrue(error is BackupSyncWarning)
+        }
+        XCTAssertEqual(try registry.backups().map(\.id), [retained.id])
+        XCTAssertEqual(registry.projects, [source])
     }
 
     func testDeleteRemovesOnlyThatLocalBackupAndRetainsTheProjectAndExport() throws {

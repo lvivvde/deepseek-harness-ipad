@@ -436,6 +436,13 @@ test('chat and trajectory distinguish a missing in-memory key from a rejected ke
       assert.equal(show('offline', 'NETWORK'), 'offline');
       assert.match(client, /keyRequired": ".*设置.*模型/);
       assert.match(client, /keyRequired": ".*Settings.*Models/);
+      const hints = [...client.matchAll(/\.keyRequired": "([^"]+)"/g)].map(match => match[1]);
+      if (chat) {
+        assert.ok(hints.some(hint => hint.includes('重启应用')));
+        assert.ok(hints.some(hint => hint.includes('restarting the app')));
+      } else {
+        assert.deepEqual(hints.sort(), ['Set key in Settings → Models', '未填密钥（设置 → 模型）'].sort());
+      }
     }
   });
 

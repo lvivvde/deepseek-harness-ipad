@@ -148,11 +148,11 @@ export function patchModelKeyHint(client, view) {
   client = replaceOnce(client, `t("${auth}")`,
     `t(${message} === "MODEL_KEY_REQUIRED" ? "${required}" : "${auth}")`, view + ' authentication');
   // The trajectory inspector has a narrow, single-line value column.
-  for (const [original, action, restart] of [
-    ['API 密钥无效', '请在「设置 → 模型」中填写 API Key', '。重启应用后需要重新填写。'],
-    ['API key is invalid', 'Set API key in Settings → Models', '. Re-enter it after restarting the app.'],
+  for (const [original, chat, summary] of [
+    ['API 密钥无效', '请在「设置 → 模型」中填写 API Key。重启应用后需要重新填写。', '未填密钥（设置 → 模型）'],
+    ['API key is invalid', 'Set API key in Settings → Models. Re-enter it after restarting the app.', 'Set key in Settings → Models'],
   ]) {
-    const hint = view === 'chat' ? action + restart : action;
+    const hint = view === 'chat' ? chat : summary;
     const entry = `"${auth}": "${original}"`;
     client = replaceOnce(client, entry, `${entry},\n\t\t\t"${required}": "${hint}"`, view + ' API key hint');
   }

@@ -342,9 +342,9 @@ public final class WorkspaceStore {
         recovery.unknownToolCalls = state.tools.filter { $0.outcome == Self.unknownOutcome }.map(\.id)
         recovery.intents = try resolveIntents()
         try reconcileDrafts()
-        let unchanged = try sweepTemporaries()
+        let reusableScan = try sweepTemporaries()
         if state.lease == nil {
-            recovery.externalChanges = try reconcileWorkspace(origin: "recovered", disk: unchanged ?? files.scan())
+            recovery.externalChanges = try reconcileWorkspace(origin: "recovered", disk: reusableScan ?? files.scan())
             recovery.rebasedDrafts = try rebaseHeldDrafts()
         }
     }

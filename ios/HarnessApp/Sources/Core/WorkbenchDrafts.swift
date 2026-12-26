@@ -48,6 +48,17 @@ public struct WorkbenchDrafts: Sendable {
         return try store(state)
     }
 
+    /// Run on the drafts' shared serial queue. An empty editor on screen does
+    /// not prove the on-disk text is empty or that the selected copy is current.
+    public func restore(_ entry: Entry, into draft: NativeDraft) throws -> State {
+        let current = try read()
+        guard current.enabled, current.entries.contains(entry) else { throw AppError("DRAFT_STALE") }
+        guard try draft.read().isEmpty else { throw AppError("NATIVE_DRAFT_OCCUPIED") }
+        try draft.save(entry.text)
+        guard try draft.read().utf8.elementsEqual(entry.text.utf8) else { throw AppError("DRAFT_WRITE_UNCONFIRMED") }
+        return try remove(entry)
+    }
+
     /// A late tap on a stale list must not delete newer edits.
     public func remove(_ entry: Entry) throws -> State {
         var state = try read()

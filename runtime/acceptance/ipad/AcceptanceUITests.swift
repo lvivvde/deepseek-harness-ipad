@@ -152,6 +152,16 @@ final class AcceptanceUITests: XCTestCase {
         checkLayout()
     }
 
+    private func restartAfterEditing(_ app: XCUIApplication, expectingCopy: Bool = true) {
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 3) || app.state == .runningBackgroundSuspended)
+        launch(app)
+        XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 15))
+        let recover = app.buttons["native.recover"].firstMatch
+        if expectingCopy { XCTAssertTrue(recover.waitForExistence(timeout: 5)) }
+        else { XCTAssertFalse(recover.exists) }
+    }
+
     func testWorkbenchDraftRecovery() throws {
         let app = try isolated()
         let page = workbench(app)
@@ -160,18 +170,15 @@ final class AcceptanceUITests: XCTestCase {
         editor.tap()
         editor.typeText(message)
         XCTAssertTrue(page.debugDescription.contains(message))
-        XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 1)
-        launch(app)
+        restartAfterEditing(app)
         let recover = app.buttons["native.recover"].firstMatch
-        XCTAssertTrue(recover.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 15))
         XCTAssertFalse(page.debugDescription.contains(message))
         recover.tap()
         app.buttons["drafts.restore"].firstMatch.tap()
         let input = app.textViews["native.draft"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
-        XCTAssertEqual(input.value as? String, message)
+        expectation(for: NSPredicate(format: "value == %@", message), evaluatedWith: input)
+        waitForExpectations(timeout: 5)
         launch(app)
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         XCTAssertEqual(input.value as? String, message)
@@ -180,14 +187,30 @@ final class AcceptanceUITests: XCTestCase {
 
     func testWorkbenchDraftErased() throws {
         let app = try isolated()
-        let editor = workbench(app).textViews.firstMatch
+        let page = workbench(app)
+        let editor = page.textViews.firstMatch
+        let send = page.buttons["发送消息"].firstMatch
         editor.tap()
         editor.typeText("x")
-        Thread.sleep(forTimeInterval: 0.5)
+        enabled(send)
+        XCTAssertEqual(editor.value as? String, "x")
+        // Tapping the editor a second time can put the caret before the letter.
         editor.typeText(XCUIKeyboardKey.delete.rawValue)
-        launch(app)
-        XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["native.recover"].firstMatch.exists)
+        expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: send)
+        waitForExpectations(timeout: 5)
+        // An empty contenteditable paragraph can expose its trailing line break to XCTest.
+        let cleared = try XCTUnwrap(editor.value as? String)
+        XCTAssertTrue(cleared.isEmpty || cleared == "\n")
+        restartAfterEditing(app, expectingCopy: false)
+    }
+
+    private func toggleRecovery(_ app: XCUIApplication) {
+        app.buttons["native.status"].firstMatch.tap()
+        let toggle = app.switches["drafts.enabled"].firstMatch
+        revealSetting(toggle, in: app)
+        // SwiftUI can expose the whole row as a switch containing the actual control.
+        let control = toggle.switches.firstMatch
+        (control.exists ? control : toggle).tap()
     }
 
     func testWorkbenchDraftRecoveryOptOut() throws {
@@ -196,17 +219,9 @@ final class AcceptanceUITests: XCTestCase {
         let editor = page.textViews.firstMatch
         editor.tap()
         editor.typeText("one local copy")
-        Thread.sleep(forTimeInterval: 0.6)
-        launch(app)
+        restartAfterEditing(app)
         let recover = app.buttons["native.recover"].firstMatch
-        XCTAssertTrue(recover.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 15))
-        app.buttons["native.status"].firstMatch.tap()
-        let toggle = app.switches["drafts.enabled"].firstMatch
-        revealSetting(toggle, in: app)
-        // SwiftUI can expose the whole row as a switch containing the actual control.
-        let control = toggle.switches.firstMatch
-        (control.exists ? control : toggle).tap()
+        toggleRecovery(app)
         let confirm = app.buttons["关闭并删除副本"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 4))
         confirm.tap()
@@ -217,10 +232,13 @@ final class AcceptanceUITests: XCTestCase {
         skipIntro(page)
         editor.tap()
         editor.typeText("no new copy")
-        Thread.sleep(forTimeInterval: 0.6)
-        launch(app)
-        XCTAssertTrue(app.buttons["native.compose"].firstMatch.waitForExistence(timeout: 15))
-        XCTAssertFalse(recover.exists)
+        restartAfterEditing(app, expectingCopy: false)
+        toggleRecovery(app)
+        app.buttons["完成"].firstMatch.tap()
+        skipIntro(page)
+        editor.tap()
+        editor.typeText("new copy after enabling")
+        restartAfterEditing(app)
     }
 
     func testWorkbenchDraftDoesNotReplaceNative() throws {
@@ -228,10 +246,8 @@ final class AcceptanceUITests: XCTestCase {
         let editor = workbench(app).textViews.firstMatch
         editor.tap()
         editor.typeText("keep in workbench")
-        Thread.sleep(forTimeInterval: 0.6)
-        launch(app)
+        restartAfterEditing(app)
         let compose = app.buttons["native.compose"].firstMatch
-        XCTAssertTrue(compose.waitForExistence(timeout: 15))
         compose.tap()
         let input = app.textViews["native.draft"]
         input.tap()
@@ -248,6 +264,57 @@ final class AcceptanceUITests: XCTestCase {
         XCTAssertEqual(input.value as? String, "keep this native draft")
         XCTAssertFalse(app.buttons["native.recover"].firstMatch.exists)
     }
+
+    #if targetEnvironment(simulator)
+    // Only the isolated simulator test container is shared with the test runner.
+    // Seed these edge cases without touching the clipboard or a user's files.
+    private func seedNativeDraft(_ data: Data, in app: XCUIApplication) throws -> URL {
+        app.terminate()
+        let root = try XCTUnwrap(app.launchEnvironment["HARNESS_CANDIDATE_ROOT"])
+        let folder = URL(fileURLWithPath: root)
+        XCTAssertNotNil(UUID(uuidString: folder.lastPathComponent))
+        XCTAssertEqual(folder.deletingLastPathComponent().lastPathComponent, "test-native")
+        let file = folder.appendingPathComponent("native-draft.txt")
+        try data.write(to: file, options: .withoutOverwriting)
+        launch(app)
+        return file
+    }
+
+    func testUnreadableNativeDraftBlocksRecovery() throws {
+        let app = try isolated()
+        let editor = workbench(app).textViews.firstMatch
+        editor.tap()
+        editor.typeText("pending web draft")
+        restartAfterEditing(app)
+        let bytes = Data([0xff, 0x00])
+        let file = try seedNativeDraft(bytes, in: app)
+        XCTAssertTrue(app.buttons["native.retryDraft"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textViews["native.draft"].firstMatch.isEnabled)
+        app.buttons["native.recover"].firstMatch.tap()
+        let restore = app.buttons["drafts.restore"].firstMatch
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        XCTAssertFalse(restore.isEnabled)
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+    }
+
+    func testOversizeDraftWarningWhileEditing() throws {
+        let app = try isolated()
+        _ = try seedNativeDraft(Data(repeating: 0x78, count: 65537), in: app)
+        let transfer = app.buttons["native.transfer"].firstMatch
+        enabled(transfer)
+        transfer.tap()
+        let page = app.webViews.firstMatch
+        skipIntro(page)
+        let editor = page.textViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        let warning = app.descendants(matching: .any)["drafts.warning"].firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        XCTAssertTrue(warning.isHittable)
+        XCTAssertTrue(editor.isHittable)
+    }
+    #endif
 
     func testNativeDraft() throws {
         let app = try isolated()

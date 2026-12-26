@@ -11,11 +11,18 @@ final class NativeComposer: ObservableObject {
     @Published private(set) var transferring = false
     @Published var notice: String?
     @Published private(set) var previous: String?
+    @Published private(set) var nativeReadable = true
+    @Published private(set) var restoring = false
     @Published private(set) var recovery: WorkbenchDrafts.State?
-    @Published private(set) var recoveryProblem: String?
+    @Published private var copyFailed = false
+    @Published private var oversized: Set<String> = []
+    var recoveryProblem: String? {
+        if copyFailed { return "本机无法读写工作台草稿副本，请先另存原文。" }
+        return oversized.isEmpty ? nil : "有工作台草稿超过 64 KiB，最新文字未备份，请另存原文。"
+    }
     var copies: [WorkbenchDrafts.Entry] { recovery?.entries ?? [] }
-    @Published var text: String { didSet { if !archiving { scheduleSave() } } }
-    private var archiving = false
+    @Published var text: String { didSet { if !loadingSavedText && nativeReadable { scheduleSave() } } }
+    private var loadingSavedText = false
     private let draft: NativeDraft
     private let workbench: WorkbenchDrafts
     private var staged: (session: String, text: String)?
@@ -30,25 +37,46 @@ final class NativeComposer: ObservableObject {
         do { text = try draft.read() }
         catch {
             text = ""
-            notice = "本地草稿读取失败"
+            nativeReadable = false
             engaged = true
         }
         io.async { [weak self, draft] in
             let value = try? draft.lastTransfer()
             Task { @MainActor in self?.previous = value }
         }
+        reloadCopies()
+    }
+
+    private func loadSavedText(_ value: String) {
+        loadingSavedText = true
+        text = value
+        loadingSavedText = false
+        notice = nil
+    }
+
+    func reloadNative() {
+        do {
+            loadSavedText(try draft.read())
+            nativeReadable = true
+        } catch {
+            nativeReadable = false
+        }
+    }
+
+    func reloadCopies() {
         updateCopies { try $0.read() }
     }
 
     /// An oversized paste is reported without its contents. Keep the latest
     /// complete copy, even if that edit was still waiting for the debounce.
     func record(session: String, text: String?) {
-        guard recovery?.enabled == true else { return }
+        guard recovery?.enabled == true, !session.isEmpty, session.utf8.count <= 256 else { return }
         guard let text, text.utf8.count <= WorkbenchDrafts.byteLimit else {
             flushWorkbench()
-            updateCopies { _ in throw AppError("DRAFT_TOO_LARGE") }
+            if !oversized.contains(session) { oversized.insert(session) }
             return
         }
+        if oversized.contains(session) { oversized.remove(session) }
         if staged?.session != session { flushWorkbench() }
         delay?.cancel()
         staged = (session, text)
@@ -83,20 +111,16 @@ final class NativeComposer: ObservableObject {
                 let state = try edit(workbench)
                 DispatchQueue.main.async { [weak self] in
                     self?.recovery = state
-                    self?.recoveryProblem = nil
+                    self?.copyFailed = false
+                    if !state.enabled { self?.oversized.removeAll() }
                 }
             } catch {
-                let tooLarge = (error as? AppError)?.code == "DRAFT_TOO_LARGE"
-                DispatchQueue.main.async { [weak self] in
-                    self?.recoveryProblem = tooLarge
-                        ? "文字超过 64 KiB，工作台草稿副本未更新，请另存原文。"
-                        : "本机未能更新工作台草稿，请先另存原文。"
-                }
+                DispatchQueue.main.async { [weak self] in self?.copyFailed = true }
             }
         }
     }
 
-    var canRestore: Bool { text.isEmpty && !transferring }
+    var canRestore: Bool { nativeReadable && text.isEmpty && !transferring && !restoring }
 
     func discard(_ entry: WorkbenchDrafts.Entry) {
         updateCopies { try $0.remove(entry) }
@@ -104,19 +128,29 @@ final class NativeComposer: ObservableObject {
 
     func recover(_ entry: WorkbenchDrafts.Entry) {
         guard canRestore, copies.contains(entry) else { return }
-        text = entry.text
+        restoring = true
         flush()
         show()
-        // The native write above is on the same queue. Keep the copy if the
-        // write failed, and never discard a later edit from this conversation.
-        updateCopies { [draft] store in
-            guard try draft.read().utf8.elementsEqual(entry.text.utf8) else { return try store.read() }
-            return try store.remove(entry)
+        io.async { [weak self, workbench, draft] in
+            let result = Result { try workbench.restore(entry, into: draft) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                restoring = false
+                switch result {
+                case .success(let state):
+                    recovery = state
+                    loadSavedText(entry.text)
+                case .failure:
+                    reloadNative()
+                    reloadCopies()
+                    notice = "恢复未完成，请检查原生草稿和工作台副本。"
+                }
+            }
         }
     }
 
     func restore() {
-        guard text.isEmpty, !transferring, let previous else { return }
+        guard canRestore, let previous else { return }
         text = previous
         notice = nil
         show()
@@ -178,9 +212,7 @@ final class NativeComposer: ObservableObject {
                 notice = "已放入会话，副本未保存。原文仍在这里。"
                 return
             }
-            archiving = true
-            text = ""
-            archiving = false
+            loadSavedText("")
             visible = false
             web.saveSession()
         case "occupied": notice = "当前会话已有草稿。请先在工作台处理，或打开新会话。"
@@ -337,6 +369,7 @@ struct NativeStart: View {
                     .scrollContentBackground(.hidden)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
+                    .disabled(!composer.nativeReadable || composer.restoring)
                     .focused($focused)
                     .accessibilityLabel("原生草稿")
                     .accessibilityIdentifier("native.draft")
@@ -350,7 +383,7 @@ struct NativeStart: View {
                         Button { composer.restore(); focused = true } label: {
                             Label("恢复上次放入的草稿", systemImage: "arrow.counterclockwise")
                         }
-                        .disabled(!composer.text.isEmpty || composer.transferring)
+                        .disabled(!composer.canRestore)
                         Button(role: .destructive) { confirmingForget = true } label: {
                             Label("删除上次副本", systemImage: "trash")
                         }
@@ -398,7 +431,11 @@ struct NativeStart: View {
 
     private var footer: some View {
         VStack(spacing: 10) {
-            if let notice = composer.notice ?? composer.recoveryProblem {
+            if !composer.nativeReadable {
+                Text("暂时无法读取原生草稿，已暂停编辑以保留原文。")
+                Button("重试读取") { composer.reloadNative() }
+                    .accessibilityIdentifier("native.retryDraft")
+            } else if let notice = composer.notice ?? composer.recoveryProblem {
                 Text(notice).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             if let code = model.webFailure ?? (model.workspacesReady ? nil : model.failure) {

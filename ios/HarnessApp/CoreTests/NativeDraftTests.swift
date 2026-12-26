@@ -3,6 +3,38 @@ import XCTest
 import HarnessCore
 
 final class NativeDraftTests: XCTestCase {
+    func testWorkbenchRecoveryRefusesUnreadableOrOccupiedNativeTextAndKeepsBothCopies() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workbench = WorkbenchDrafts(root: root)
+        let entry = try XCTUnwrap(workbench.update(session: "s", text: "recover 👋").entries.first)
+        let native = NativeDraft(root: root)
+        let file = root.appendingPathComponent("native-draft.txt")
+        for bytes in [Data([0xff, 0x00]), Data("arrived during recovery".utf8)] {
+            try bytes.write(to: file)
+            XCTAssertThrowsError(try workbench.restore(entry, into: native))
+            XCTAssertEqual(try Data(contentsOf: file), bytes)
+            XCTAssertEqual(try workbench.read().entries, [entry])
+        }
+        try native.save("")
+        XCTAssertTrue(try workbench.restore(entry, into: native).entries.isEmpty)
+        XCTAssertEqual(try native.read(), entry.text)
+    }
+
+    func testWorkbenchRecoveryRejectsAnEntryEditedOrDisabledSinceTheListOpened() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workbench = WorkbenchDrafts(root: root)
+        let native = NativeDraft(root: root)
+        let first = try XCTUnwrap(workbench.update(session: "s", text: "first").entries.first)
+        let latest = try XCTUnwrap(workbench.update(session: "s", text: "updated").entries.first)
+        XCTAssertThrowsError(try workbench.restore(first, into: native))
+        XCTAssertEqual(try workbench.read().entries, [latest])
+        _ = try workbench.setEnabled(false)
+        XCTAssertThrowsError(try workbench.restore(latest, into: native))
+        XCTAssertEqual(try native.read(), "")
+    }
+
     func testRecentWorkbenchCopiesFollowTheirConversationAndIgnoreStaleDeletes() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

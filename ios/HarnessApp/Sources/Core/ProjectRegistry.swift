@@ -21,26 +21,38 @@ public struct AppProject: Codable, Equatable, Sendable {
 /// the store's `state`. Native tools share one scratch directory, `<root>/scratch`.
 public final class ProjectRegistry: @unchecked Sendable {
     public let root: String
+    /// Count only. A damaged record is never used as a path or rewritten.
+    public private(set) var unreadableProjectCount = 0
     private let lock = NSLock()
     private var known: [AppProject] = []
     private var preference: String?
 
     let archiveFault: FaultHook?
 
-    public convenience init(root: String) throws {
-        try self.init(root: root, archiveFault: nil)
+    public convenience init(root: String, skipUnreadableRecords: Bool = false) throws {
+        try self.init(root: root, archiveFault: nil, skipUnreadableRecords: skipUnreadableRecords)
     }
 
-    package init(root: String, archiveFault: FaultHook?) throws {
+    package init(root: String, archiveFault: FaultHook?, skipUnreadableRecords: Bool = false) throws {
         self.root = root
         self.archiveFault = archiveFault
         try FileManager.default.createDirectory(atPath: root + "/projects", withIntermediateDirectories: true)
         try FileManager.default.createDirectory(atPath: scratch, withIntermediateDirectories: true)
         for id in try FileManager.default.contentsOfDirectory(atPath: root + "/projects") where UUID(uuidString: id) != nil {
-            guard let data = FileManager.default.contents(atPath: root + "/projects/" + id + "/project.json") else { continue }
-            let project = try JSONDecoder().decode(AppProject.self, from: data)
-            guard project.id == id else { throw AppError("PROJECT_RECORD_REFUSED") }
-            known.append(project)
+            guard let data = FileManager.default.contents(atPath: root + "/projects/" + id + "/project.json") else {
+                // A migration without its final record can still be resumed.
+                if skipUnreadableRecords { unreadableProjectCount += 1 }
+                continue
+            }
+            do {
+                let project = try JSONDecoder().decode(AppProject.self, from: data)
+                guard project.id == id else { throw AppError("PROJECT_RECORD_REFUSED") }
+                try Self.validate(name: project.name)
+                known.append(project)
+            } catch {
+                guard skipUnreadableRecords else { throw error }
+                unreadableProjectCount += 1
+            }
         }
         if let value = try? String(contentsOfFile: root + "/linux-project", encoding: .utf8),
            known.contains(where: { $0.id == value && $0.pluginEnabled }) {

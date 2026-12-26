@@ -32,7 +32,7 @@ struct CommandPanel: View {
                         Text(project?.reason ?? model.diagnostic ?? "Linux 运行失败").foregroundStyle(.orange)
                     } else if let reason = project?.reason ?? model.failure {
                         Text(reason).foregroundStyle(.orange)
-                    } else if project == nil && !model.failedProjects.isEmpty {
+                    } else if project == nil && (!model.failedProjects.isEmpty || model.unreadableProjectCount > 0) {
                         Text("请到文件中重试或恢复备份").foregroundStyle(.orange)
                     } else if model.workspacesReady && model.linux != "AVAILABLE" {
                         Text("Linux 不可用").foregroundStyle(.secondary)
@@ -42,7 +42,10 @@ struct CommandPanel: View {
                     }
                 }
                 .font(.subheadline)
-                if let preference = model.preferredProject, model.failedProjects.contains(preference), project != nil {
+                if model.unreadableProjectCount > 0 && project != nil {
+                    Label("部分项目无法读取。运行前请核对上方的工作区。", systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(.orange)
+                } else if let preference = model.preferredProject, model.failedProjects.contains(preference), project != nil {
                     Label("首选工作区未能打开。本次命令将在上方显示的工作区运行。", systemImage: "exclamationmark.triangle")
                         .font(.footnote).foregroundStyle(.orange)
                 }

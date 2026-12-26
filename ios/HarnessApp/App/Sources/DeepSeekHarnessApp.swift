@@ -176,8 +176,13 @@ struct StatusSheet: View {
                     .accessibilityIdentifier("native.keyboardHelp")
                     #endif
                 }
-                if !model.openingProjects.isEmpty || !model.failedProjects.isEmpty {
+                if !model.openingProjects.isEmpty || !model.failedProjects.isEmpty || model.unreadableProjectCount > 0 {
                     Section("工作区恢复") {
+                        if model.unreadableProjectCount > 0 {
+                            Text("有 \(model.unreadableProjectCount) 个工作区的登记信息无法读取。已保留原目录。请先重启检查，或从备份恢复为新工作区。")
+                                .foregroundStyle(.orange)
+                                .accessibilityIdentifier("project.unreadable")
+                        }
                         ForEach(model.projects.filter { !$0.open }) { project in
                             WorkspaceRecoveryAction(model: model, project: project)
                         }

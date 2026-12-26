@@ -30,6 +30,27 @@ final class ProjectRegistryTests: XCTestCase {
         XCTAssertEqual(reopened.projects, [notes, demo].sorted { $0.name < $1.name })
     }
 
+    func testAppCanListHealthyRecordsWithoutRewritingAnUnreadableProject() throws {
+        let registry = try ProjectRegistry(root: root)
+        let original = try registry.create(name: "原件", pluginEnabled: true)
+        let healthy = try registry.create(name: "完好项目", pluginEnabled: false)
+        try registry.preferLinux(original.id)
+        let url = URL(fileURLWithPath: registry.directory(original) + "/project.json")
+        let metadata = try Data(contentsOf: url)
+        let invalid = Data("unreadable".utf8)
+        try invalid.write(to: url)
+        XCTAssertThrowsError(try ProjectRegistry(root: root))
+        let partial = try ProjectRegistry(root: root, skipUnreadableRecords: true)
+        XCTAssertEqual(partial.projects, [healthy])
+        XCTAssertEqual(partial.unreadableProjectCount, 1)
+        XCTAssertNil(partial.preferredLinux)
+        XCTAssertEqual(try Data(contentsOf: url), invalid)
+        try metadata.write(to: url)
+        let reopened = try ProjectRegistry(root: root)
+        XCTAssertEqual(reopened.preferredLinux, original.id)
+        XCTAssertEqual(reopened.unreadableProjectCount, 0)
+    }
+
     func testNamesAreSingleSafeComponentsAndUnique() throws {
         let registry = try ProjectRegistry(root: root)
         _ = try registry.create(name: "app", pluginEnabled: false)

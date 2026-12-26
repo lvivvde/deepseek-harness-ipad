@@ -160,6 +160,9 @@ public final class AppHost: @unchecked Sendable {
         lock.lock(); pending.removeAll(); lock.unlock()
         var projects = registry.projects
         if projects.isEmpty {
+            // A missing catalog entry is not a first run. Do not give an old
+            // session's default mount to a newly created, empty project.
+            guard registry.unreadableProjectCount == 0 else { return [] }
             projects = [try registry.create(name: "默认工作区", pluginEnabled: true)]
         } else if let name {
             projects = projects.filter { $0.name == name }

@@ -62,6 +62,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var projects: [ProjectRow] = []
     @Published private(set) var openingProjects: Set<String> = []
     @Published private(set) var failedProjects: Set<String> = []
+    var unreadableProjectCount: Int { host?.registry.unreadableProjectCount ?? 0 }
     @Published private(set) var linux = "…"
     @Published private(set) var boundProject: String?
     var boundPhase: String? { projects.first { $0.id == boundProject }?.phase }
@@ -69,7 +70,8 @@ final class AppModel: ObservableObject {
     // and unresolved writers require attention in either platform's status button.
     var needsAttention: Bool {
         sessionPhase == "BLOCKED" || (sessionPhase == "UNSAVED" && sessionFailure != nil)
-            || boundPhase == "FAILED" || projects.contains { $0.writerUnknown } || !failedProjects.isEmpty
+            || boundPhase == "FAILED" || projects.contains { $0.writerUnknown }
+            || !failedProjects.isEmpty || unreadableProjectCount > 0
     }
     @Published private(set) var preferredProject: String?
     @Published private(set) var savingPreference = false
@@ -129,7 +131,7 @@ final class AppModel: ObservableObject {
         let resources = Bundle.main.resourceURL!
         let webRoot = resources.appendingPathComponent("Web")
         let inputs = resources.appendingPathComponent("LinuxInputs")
-        let registry = try ProjectRegistry(root: root.path)
+        let registry = try ProjectRegistry(root: root.path, skipUnreadableRecords: true)
         var rng = SystemRandomNumberGenerator()
         let token = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &rng)) }.joined()
         let machine = try Self.machine(resources: resources, inputs: inputs, token: token, logs: logs)
@@ -190,7 +192,7 @@ final class AppModel: ObservableObject {
                 let launch = try await opening.value
                 let remaining = launch.remaining
                 failedProjects = launch.failed
-                if launch.failed.isEmpty { startup.mark(.projects) }
+                if launch.failed.isEmpty && unreadableProjectCount == 0 { startup.mark(.projects) }
                 preferredProject = host.registry.preferredLinux
                 openingProjects = Set(remaining)
                 workspacesReady = true
@@ -299,7 +301,7 @@ final class AppModel: ObservableObject {
 
     private func openRemaining(_ ids: ArraySlice<String>) {
         guard let id = ids.first else {
-            if failedProjects.isEmpty { startup.mark(.allProjects) }
+            if failedProjects.isEmpty && unreadableProjectCount == 0 { startup.mark(.allProjects) }
             return
         }
         openWorkspace(id, on: recoveryQueue) { [weak self] result in

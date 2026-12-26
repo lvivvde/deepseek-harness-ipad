@@ -547,6 +547,14 @@ final class AcceptanceUITests: XCTestCase {
 
     #if targetEnvironment(simulator)
     func testRestoreBackupWhenTheOnlyProjectCannotOpen() throws {
+        try restoreWithUnavailableProject("state")
+    }
+
+    func testRestoreBackupWhenTheProjectRecordCannotBeRead() throws {
+        try restoreWithUnavailableProject("project.json")
+    }
+
+    private func restoreWithUnavailableProject(_ component: String) throws {
         let app = try isolated()
         let root = URL(fileURLWithPath: try XCTUnwrap(app.launchEnvironment["HARNESS_CANDIDATE_ROOT"]))
         XCTAssertNotNil(UUID(uuidString: root.lastPathComponent))
@@ -561,12 +569,13 @@ final class AcceptanceUITests: XCTestCase {
             XCTAssertEqual(entries.count, 1)
             let original = try XCTUnwrap(entries.first)
             XCTAssertNotNil(UUID(uuidString: original.lastPathComponent))
-            let state = original.appendingPathComponent("state")
-            try files.moveItem(at: state, to: original.appendingPathComponent("preserved-state"))
-            try placeholder.write(to: state, options: .withoutOverwriting)
-            blocked = state
+            let unavailable = original.appendingPathComponent(component)
+            try files.moveItem(at: unavailable, to: original.appendingPathComponent("preserved-original"))
+            try placeholder.write(to: unavailable, options: .withoutOverwriting)
+            blocked = unavailable
         }
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(blocked)), placeholder)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: projects.path).count, 2)
     }
     #endif
 

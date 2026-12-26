@@ -29,6 +29,9 @@ struct WorkspaceBrowser: View {
                             DirectoryView(files: files, directory: folder.path)
                                 .navigationTitle(folder.name)
                         }
+                } else if model.workspacesReady && model.unreadableProjectCount > 0 {
+                    Text("无法读取工作区登记信息，原目录已保留。请先重启检查，或点备份按钮恢复为新工作区。")
+                        .foregroundStyle(.secondary).padding()
                 } else if model.workspacesReady && model.openingProjects.isEmpty {
                     Text("暂无打开的工作区。可在上方菜单中重试，或点备份按钮恢复为新工作区。")
                         .foregroundStyle(.secondary).padding()

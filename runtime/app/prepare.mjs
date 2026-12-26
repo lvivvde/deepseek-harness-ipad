@@ -187,6 +187,23 @@ export function patchClient(client) {
     'const source = await response.blob();', 'bundle source map');
 }
 
+// The Worker's Buffer shim converts megabytes of script in JavaScript. Keep the
+// registry's resource order, debug directives and on-demand plugin routes intact.
+export function patchClientModules(client) {
+  // Buffer retains a leading BOM and replaces malformed sequences differently
+  // from TextDecoder. Let the original decoder handle invalid plugin bytes.
+  const prepare = 'function prepareSource(resource) {\n\t';
+  client = replaceOnce(client, prepare + 'let source = resource.bundle.toString("utf8");',
+    prepare + 'let source;\n\ttry {\n'
+    + '\t\tsource = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(resource.bundle);\n'
+    + '\t} catch {\n\t\tsource = resource.bundle.toString("utf8");\n\t}', 'client modules prepareSource');
+  const combo = 'function comboScript(input, sourceMapUrl) {\n\t';
+  const script = 'sourceMapUrl === void 0 ? input : `${input}//# sourceMappingURL=${sourceMapUrl}\\n`';
+  return replaceOnce(client, combo + 'return Buffer.from(' + script + ');',
+    combo + 'const bytes = new TextEncoder().encode(' + script + ');\n'
+    + '\treturn Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);', 'client modules comboScript');
+}
+
 // The official frontend page; the connector runs first so the transport exists before the entry boots.
 export function candidateIndex(html) {
   if (html.includes('importmap')) throw new Error('Upstream anchor changed: index importmap');
@@ -279,12 +296,25 @@ function generate(harness, workerDependencies, scratch, out) {
   if (dumped.status !== 0) throw new Error('official config dump failed');
   const config = dumped.stdout;
 
-  // The official packer derives sourceURL labels relative to resolveFrom. Put the untouched
-  // packages and every patched copy below the same logical root, independent of staging paths.
-  symlinkSync(join(harness, 'node_modules'), join(scratch, 'node_modules'));
+  // The packer derives sourceURL labels relative to resolveFrom. Keep the registry's
+  // client and invariant scripts at their original paths by linking only the siblings
+  // of the two directories we need to stage, never writing through a dependency link.
+  const modules = join(scratch, 'node_modules');
+  for (const [folder, except] of [['', '@deepseek-ai'], ['@deepseek-ai', 'dsh-client-modules']]) {
+    const installed = join(harness, 'node_modules', folder);
+    const staged = join(modules, folder);
+    mkdirSync(staged);
+    for (const name of readdirSync(installed)) {
+      if (name !== except) symlinkSync(join(installed, name), join(staged, name));
+    }
+  }
+  const clientModules = join(modules, '@deepseek-ai/dsh-client-modules');
+  cpSync(join(harness, 'node_modules/@deepseek-ai/dsh-client-modules'), clientModules, {recursive: true, dereference: true});
+  const modulesEntry = join(clientModules, 'lib/index.js');
+  writeFileSync(modulesEntry, patchClientModules(readFileSync(modulesEntry, 'utf8')));
   const workspaces = new Map();
-  for (const name of readdirSync(join(scratch, 'node_modules/@deepseek-ai'))) {
-    const directory = join(scratch, 'node_modules/@deepseek-ai', name);
+  for (const name of readdirSync(join(modules, '@deepseek-ai'))) {
+    const directory = join(modules, '@deepseek-ai', name);
     workspaces.set(JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')).name, directory);
   }
   // The Worker lowering cannot evaluate Zod's cyclic ESM tree; select its published CJS flavor.
@@ -379,11 +409,7 @@ function generate(harness, workerDependencies, scratch, out) {
     configSha256: sha256(config), harnessLockSha256: sha256(readFileSync(join(harness, 'package-lock.json'))),
     contract: packed.contract, packages: packed.packages.size,
     // Every change to the official code, listed (distribution-components.md section 3).
-    adaptations: ['relative-module-debugger-names', 'lazy-syntax-highlighting', 'release-script-blobs', 'native-composer-draft', 'workbench-draft-mirror',
-      'fixed-zod-CJS-export-selection', 'WebKit-intrinsic-constructor-comparison', 'WebKit-disposal-symbols',
-      'worker-hook-restore', 'worker-hook-install', 'worker-hook-fs-promises-route', 'fs-promises-copyFile', 'native-web-fetch',
-      'candidate-frames-filter', 'vfs-image-lazy-xterm-entries', 'index-importmap-and-connector', 'candidate-bridge', 'model-key-hint',
-      'session-recovery', 'profile-package-json-kept', 'native-pnpm-for-plugins', 'execa-over-worker-spawn', 'events-once', 'home-module-resolution', 'plugin-metadata-resolver', 'plugin-module-lowering', 'plugin-install-anchor', 'plugin-builtin-check', 'terminal-key-row-input'],
+    adaptations: JSON.parse(readFileSync(join(source, 'web-adaptations.json'), 'utf8')),
     unresolvedExternalRequests: packed.unresolvedExternalRequests,
     files: Object.fromEntries(files(out).map(path => [path, sha256(readFileSync(join(out, path)))])),
   };

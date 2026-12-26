@@ -1,7 +1,10 @@
 // The connector runs in the trusted top-level page before the official entry.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import vm from 'node:vm';
 
 function page() {
@@ -156,13 +159,91 @@ test('production bundle loading preserves the script bytes without fetching a de
   assert.throws(() => patchClient(body + body), /anchor/);
 });
 
-test('rebuilding the web root leaves adjacent work and user inputs alone', async t => {
-  const {checkWebOutput} = await import('./prepare.mjs');
-  const {mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync} = await import('node:fs');
-  const {tmpdir} = await import('node:os');
-  const {join} = await import('node:path');
+function scratch(t) {
   const root = mkdtempSync(join(tmpdir(), 'harness-web-test-'));
   t.after(() => rmSync(root, {recursive: true}));
+  return root;
+}
+
+const modules = resolve(process.env.HARNESS_TEST_MODULES ||
+  fileURLToPath(new URL('../../build/test-dependencies/harness/node_modules', import.meta.url)));
+const registryFile = join(modules, '@deepseek-ai/dsh-client-modules/lib/index.js');
+const workerBuffer = new URL('../../build/worker-dependencies/node_modules/buffer/index.js', import.meta.url);
+
+test('script conversion respects byte views and the Worker Buffer rules for malformed UTF-8',
+  {skip: !existsSync(workerBuffer) && 'Worker Buffer not prepared'}, async () => {
+    const {patchClientModules} = await import('./prepare.mjs');
+    const {Buffer} = await import(workerBuffer);
+    const prepare = 'function prepareSource(resource) {\n\tlet source = resource.bundle.toString("utf8");\n\treturn source;\n}';
+    const combo = 'function comboScript(input, sourceMapUrl) {\n\t'
+      + 'return Buffer.from(sourceMapUrl === void 0 ? input : `${input}//# sourceMappingURL=${sourceMapUrl}\\n`);\n}';
+    class PaddedEncoder extends TextEncoder {
+      encode(text) { return super.encode('!' + text + '!').subarray(1, -1); }
+    }
+    const convert = vm.runInNewContext(patchClientModules(prepare + '\n' + combo)
+      + '\nbundle => comboScript(prepareSource({bundle}))', {Buffer, TextDecoder, TextEncoder: PaddedEncoder});
+    for (const bytes of [Buffer.from('!\uFEFF中文 👋!'), Buffer.from([33, 0xf0, 0x9f, 33])]) {
+      const bundle = bytes.slice(1, -1);
+      assert.deepEqual(convert(bundle), Buffer.from(bundle.toString('utf8')));
+    }
+    for (const changed of [prepare, combo, prepare + prepare + combo, prepare + combo + combo]) {
+      assert.throws(() => patchClientModules(changed), /Upstream anchor changed/);
+    }
+  });
+
+test('official startup batches, dynamic plugins and their source maps retain identical bytes',
+  {skip: !existsSync(registryFile) && 'official client modules not prepared'}, async t => {
+    const {patchClientModules} = await import('./prepare.mjs');
+    const root = scratch(t);
+    const file = join(root, 'patched.mjs');
+    symlinkSync(modules, join(root, 'node_modules'));
+    writeFileSync(file, patchClientModules(readFileSync(registryFile, 'utf8')));
+    const {Context} = await import(pathToFileURL(join(modules, '@deepseek-ai/cordis/lib/index.js')));
+    const parent = {tree: {ctx: {baseUrl: pathToFileURL(file).href}}};
+    const entries = ['@deepseek-ai/dsh-client-modules', '@deepseek-ai/dsh-client-ui-chat']
+      .map(name => ({options: {name}, fiber: {}, parent}));
+    async function open(path) {
+      const {ClientModuleRegistry} = await import(pathToFileURL(path));
+      const ctx = new Context();
+      ctx.provide('loader', {entries: () => entries});
+      return new ClientModuleRegistry(ctx);
+    }
+    const official = await open(registryFile), patched = await open(file);
+    assert.deepEqual(patched.graph(), official.graph());
+    assert.deepEqual(patched.graph().batches.map(row => row.phase), ['bootstrap', 'application']);
+    async function body(registry, url) {
+      const response = await registry.fetchBundle(new Request(new URL(url, 'https://dsh.invalid/')));
+      assert.equal(response.status, 200);
+      return Buffer.from(await response.arrayBuffer());
+    }
+    async function compare(url) {
+      for (const resource of [url, url.replaceAll('.js', '.js.map')]) {
+        assert.deepEqual(await body(patched, resource), await body(official, resource), resource);
+      }
+    }
+    for (const {url} of official.graph().batches) await compare(url);
+
+    // Register a new package after startup, then request its on-demand sibling chunk.
+    writeFileSync(join(root, 'package.json'), JSON.stringify({
+      name: 'late-plugin', dsh: {client: {platform: 'web'}}, exports: {'./client': './client.js'},
+    }));
+    const name = join(root, 'client.js');
+    writeFileSync(name, '\uFEFFplugin("中文 👋");\r\n//# sourceMappingURL=old.map\r\n//# sourceURL=plugin/main.js\r\n');
+    writeFileSync(join(root, 'client.lazy.js'), Buffer.from([0x2f, 0x2f, 0xed, 0xa0, 0x80, 0xf0, 0x9f]));
+    const entry = {options: {name}, fiber: {}, parent};
+    entries.push(entry);
+    for (const registry of [official, patched]) registry.ctx.emit('internal/plugin', {entry});
+    await Promise.resolve();
+    assert.deepEqual(patched.graph(), official.graph());
+    const plugin = official.graph().entries.find(row => row.id === 'late-plugin');
+    await compare(plugin.url);
+    await compare(`plugins/late-plugin/client.lazy.js?rev=${plugin.rev}`);
+    await compare(official.graph().batches.find(row => row.phase === 'application').url);
+  });
+
+test('rebuilding the web root leaves adjacent work and user inputs alone', async t => {
+  const {checkWebOutput} = await import('./prepare.mjs');
+  const root = scratch(t);
   const out = join(root, 'Web');
   mkdirSync(out);
   checkWebOutput(out);

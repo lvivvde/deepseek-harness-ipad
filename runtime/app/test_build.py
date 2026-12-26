@@ -5,6 +5,7 @@ import gzip
 from pathlib import Path
 import plistlib
 import subprocess
+import tarfile
 import tempfile
 import zipfile
 import unittest
@@ -12,6 +13,18 @@ import unittest
 spec = importlib.util.spec_from_file_location('app_build', Path(__file__).with_name('build.py'))
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
+
+
+class PreparedWeb(unittest.TestCase):
+    web = build.REPO / 'build/app/Web'
+
+    @unittest.skipUnless((web / 'vfs-image.tar.gz').is_file(), 'run make web to check the packed scripts')
+    def testClientModuleScriptsKeepTheirOfficialDebuggerPaths(self):
+        with tarfile.open(self.web / 'vfs-image.tar.gz', 'r:gz') as image:
+            for script in ('index.js', 'client.js', 'invariant.js'):
+                name = 'node_modules/@deepseek-ai/dsh-client-modules/lib/' + script
+                source = image.extractfile(name).read()
+                self.assertTrue(source.endswith(b'//# sourceURL=' + name.encode()), name)
 
 
 class Guards(unittest.TestCase):
@@ -33,7 +46,7 @@ class Guards(unittest.TestCase):
         for name in ('index.html', 'worker.js', 'connector.js', *build.GIT_SCRIPTS):
             (self.web / name).write_text('synthetic ' + name)
             files[name] = build.digest(self.web / name)
-        (self.web / 'web-receipt.json').write_text(json.dumps({'files': files}))
+        (self.web / 'web-receipt.json').write_text(json.dumps({'files': files, 'adaptations': build.WEB_ADAPTATIONS}))
 
     def stage_guest(self, *, extra=None):
         spec = importlib.util.spec_from_file_location("guest", build.REPO / "runtime/build-runtime.py")
@@ -119,6 +132,21 @@ class Guards(unittest.TestCase):
         (self.web / 'worker.js').write_text('changed')
         with self.assertRaisesRegex(ValueError, 'WEB_HASH_MISMATCH'):
             build.validate_web(self.web)
+
+    def testWebMustDeclareExactlyTheReviewedAdaptations(self):
+        path = self.web / 'web-receipt.json'
+        receipt = json.loads(path.read_text())
+        reviewed = receipt.pop('adaptations')
+        path.write_text(json.dumps(receipt))
+        with self.assertRaisesRegex(ValueError, 'WEB_ADAPTATIONS_REFUSED'):
+            build.validate_web(self.web)
+        self.assertIn('native-client-script-utf8', reviewed)
+        self.assertEqual(len(reviewed), len(set(reviewed)))
+        for changed in (reviewed[:-1], reviewed + ['unknown'], reviewed + reviewed[:1], list(reversed(reviewed))):
+            with self.subTest(adaptations=changed):
+                path.write_text(json.dumps({**receipt, 'adaptations': changed}))
+                with self.assertRaisesRegex(ValueError, 'WEB_ADAPTATIONS_REFUSED'):
+                    build.validate_web(self.web)
 
     def testWebWithoutTheBridgeIsRefused(self):
         receipt = json.loads((self.web / 'web-receipt.json').read_text())

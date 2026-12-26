@@ -32,6 +32,7 @@ QEMU = 'qemu-aarch64-softmmu.framework'
 SIGNING = {'DEVELOPMENT_TEAM', 'CODE_SIGN_STYLE', 'PROVISIONING_PROFILE_SPECIFIER', 'PRODUCT_BUNDLE_IDENTIFIER'}
 FILES = ('Image', 'initramfs.gz', 'system.raw')
 GIT_SCRIPTS = ('native-git-objects.js', 'native-git-match.js', 'native-git-xdiff.js', 'native-git.js')
+WEB_ADAPTATIONS = json.loads((SOURCE / 'web-adaptations.json').read_text())
 BUNDLE_ID = 'org.lvivvde.harness.candidate'
 NAME = 'DeepSeekHarness'  # not the package module's name
 VERSION = '1.1.0'
@@ -127,6 +128,8 @@ def bundled_inputs(manifest, cpio):
 def validate_web(web):
     """The prepared web root, file for file as `prepare.mjs` recorded it."""
     receipt = json.loads((web / 'web-receipt.json').read_text())
+    if receipt.get('adaptations') != WEB_ADAPTATIONS:
+        raise ValueError('WEB_ADAPTATIONS_REFUSED')
     required = {'index.html', 'worker.js', 'connector.js', *GIT_SCRIPTS}
     if not required <= set(receipt['files']):
         raise ValueError('WEB_SET_REFUSED')

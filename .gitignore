@@ -22,6 +22,7 @@ xcuserdata/
 *.mobileprovision
 *.provisionprofile
 *.ipa
+*.dshbackup
 *.xcarchive
 
 # Runtime dependencies and generated files

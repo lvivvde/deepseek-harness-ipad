@@ -166,6 +166,12 @@ public final class AppHost: @unchecked Sendable {
         return ProjectDocuments(id: projectID, tools: project.tools)
     }
 
+    /// Native-only operation. A Worker request cannot trigger a project export.
+    public func backupProject(_ id: String) throws -> ProjectBackup {
+        guard let project = opened(id) else { throw AppError("PROJECT_NOT_OPEN") }
+        return try project.gateway.withStore { try registry.makeBackup(project.project, store: $0) }
+    }
+
     /// Opening never waits for Linux: a plugin project starts its preparation in the background.
     private func openProject(_ project: AppProject) throws -> AppProject {
         openingLock.lock()

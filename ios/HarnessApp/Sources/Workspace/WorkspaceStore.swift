@@ -538,6 +538,16 @@ public final class WorkspaceStore {
         return .success(version(path)!)
     }
 
+    /// A restored project has new versions and no originating writer. Preserve
+    /// the bytes and their status, never a pending instruction or old token.
+    func importDraft(_ path: RelativePath, _ data: Data, status: Draft.Status) throws {
+        try path.validate()
+        guard status == .conflict || status == .applied || status == .recovered else {
+            throw WorkspaceError.pathRefused("DRAFT_STATUS_REFUSED")
+        }
+        _ = try keepDraft(path, data, base: nil, status: status)
+    }
+
     private func keepDraft(_ path: RelativePath, _ data: Data, base: String?, status: Draft.Status) throws -> String {
         let id = Self.newIdentifier()
         let directory = try openDirectory(drafts)

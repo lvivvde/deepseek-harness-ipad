@@ -185,7 +185,12 @@ public final class WorkspaceFiles {
         guard let stream = fdopendir(copy) else { let code = errno; close(copy); throw WorkspaceError.io("fdopendir", code) }
         defer { closedir(stream) }
         var found: [[UInt8]] = []
-        while let entry = readdir(stream) {
+        while true {
+            errno = 0
+            guard let entry = readdir(stream) else {
+                if errno != 0 { throw WorkspaceError.io("readdir", errno) }
+                break
+            }
             let length = Int(entry.pointee.d_namlen)
             let name = withUnsafeBytes(of: entry.pointee.d_name) { Array($0.prefix(length)) }
             if name == [0x2E] || name == [0x2E, 0x2E] { continue }

@@ -1,0 +1,114 @@
+import Darwin
+import Foundation
+import NativeWorkspace
+
+/// A local, offline copy. Only the user chooses whether it leaves the app.
+public struct ProjectBackup: Identifiable, Sendable {
+    public let id, name: String
+    public let url: URL
+    public let created: Date
+    public let size: Int64
+
+    fileprivate init(id: String, file: URL) throws {
+        let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .creationDateKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true, let bytes = values.fileSize,
+              let date = values.creationDate, file.pathExtension == "dshbackup" else { throw AppError("BACKUP_INVALID") }
+        self.id = id
+        name = file.deletingPathExtension().lastPathComponent
+        url = file
+        created = date
+        size = Int64(bytes)
+    }
+}
+
+private struct Settings: Codable {
+    let pluginEnabled: Bool
+}
+
+private func archiveOperation<T>(_ body: () throws -> T) throws -> T {
+    do { return try body() }
+    catch is DecodingError { throw AppError("BACKUP_INVALID") }
+    catch WorkspaceError.pathRefused("READ_TOO_LARGE") { throw AppError("BACKUP_TOO_LARGE") }
+    catch WorkspaceError.pathRefused { throw AppError("BACKUP_INVALID") }
+    catch let error as WorkspaceArchive.Failure {
+        switch error {
+        case .busy: throw AppError("WORKSPACE_LEASE_BUSY")
+        case .unknownWriter: throw AppError("WRITER_UNKNOWN")
+        case .incompleteDraft: throw AppError("BACKUP_DRAFT_INCOMPLETE")
+        case .unsupported: throw AppError("BACKUP_UNSUPPORTED")
+        case .invalid: throw AppError("BACKUP_INVALID")
+        case .changed: throw AppError("BACKUP_CHANGED")
+        case .tooLarge: throw AppError("BACKUP_TOO_LARGE")
+        case .io: throw AppError("BACKUP_IO")
+        }
+    }
+}
+
+extension ProjectRegistry {
+    private var backupRoot: URL { URL(fileURLWithPath: root).appendingPathComponent("backups", isDirectory: true) }
+
+    public func backups() throws -> [ProjectBackup] {
+        let files = FileManager.default
+        guard files.fileExists(atPath: backupRoot.path) else { return [] }
+        var result: [ProjectBackup] = []
+        for folder in try files.contentsOfDirectory(at: backupRoot, includingPropertiesForKeys: nil) {
+            let id = folder.lastPathComponent
+            guard UUID(uuidString: id) != nil else { continue }
+            let flags = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard flags.isDirectory == true, flags.isSymbolicLink != true else { continue }
+            let entries = try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+            for entry in entries where entry.pathExtension == "dshbackup" {
+                result.append(try ProjectBackup(id: id, file: entry))
+            }
+        }
+        return result.sorted { $0.created > $1.created }
+    }
+
+    /// Delete exactly the selected local file, never a user-selected provider URL.
+    public func deleteBackup(_ backup: ProjectBackup) throws {
+        let parent = backupRoot.appendingPathComponent(backup.id, isDirectory: true)
+        guard UUID(uuidString: backup.id) != nil, backup.url.deletingLastPathComponent() == parent,
+              unlink(backup.url.path) == 0 else { throw AppError("BACKUP_DELETE_FAILED") }
+        _ = rmdir(parent.path)
+    }
+
+    func makeBackup(_ project: AppProject, store: WorkspaceStore) throws -> ProjectBackup {
+        let files = FileManager.default
+        let id = UUID().uuidString
+        let building = backupRoot.appendingPathComponent(".building-" + id, isDirectory: true)
+        let destination = backupRoot.appendingPathComponent(id, isDirectory: true)
+        try files.createDirectory(at: backupRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard mkdir(building.path, 0o700) == 0 else { throw AppError("BACKUP_IO") }
+        defer { try? files.removeItem(at: building) }
+        let filename = project.name + ".dshbackup"
+        let metadata = try JSONEncoder().encode(Settings(pluginEnabled: project.pluginEnabled))
+        try archiveOperation {
+            try WorkspaceArchive.write(store, to: building.appendingPathComponent(filename), metadata: metadata)
+        }
+        try Task.checkCancellation()
+        try files.moveItem(at: building, to: destination)
+        return try ProjectBackup(id: id, file: destination.appendingPathComponent(filename))
+    }
+
+    /// Prepare a fresh root off the registry's visible path. Never adopt a
+    /// project identifier, guest state or journal supplied by an archive.
+    public func restoreBackup(from url: URL, as name: String) throws -> AppProject {
+        try Self.validate(name: name)
+        guard !projects.contains(where: { $0.name == name }) else { throw AppError("PROJECT_NAME_TAKEN") }
+        let id = UUID().uuidString
+        let temp = root + "/projects/.restore-" + id
+        guard mkdir(temp, 0o700) == 0 else { throw AppError("BACKUP_IO") }
+        defer { try? FileManager.default.removeItem(atPath: temp) }
+        let workspace = temp + "/workspace"
+        let settings = try archiveOperation {
+            let metadata = try WorkspaceArchive.restore(from: url, in: temp)
+            return try JSONDecoder().decode(Settings.self, from: metadata)
+        }
+        let project = AppProject(id: id, name: name, pluginEnabled: settings.pluginEnabled)
+        guard chmod(workspace, project.pluginEnabled ? 0o755 : 0o700) == 0 else { throw AppError("BACKUP_IO") }
+        try Self.durableWrite(try JSONEncoder().encode(project), to: temp + "/project.json")
+        try Task.checkCancellation()
+        try publishRestored(project, from: temp)
+        return project
+    }
+}

@@ -90,6 +90,15 @@ public final class ProjectRegistry: @unchecked Sendable {
         return project
     }
 
+    func publishRestored(_ project: AppProject, from staging: String) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard !known.contains(where: { $0.name == project.name }) else { throw AppError("PROJECT_NAME_TAKEN") }
+        guard renameatx_np(AT_FDCWD, staging, AT_FDCWD, directory(project), UInt32(RENAME_EXCL)) == 0 else {
+            throw AppError("BACKUP_IO")
+        }
+        known.append(project)
+    }
+
     static func validate(name: String) throws {
         guard (1...64).contains(name.utf8.count), !name.hasPrefix("."), !name.contains("/"),
               !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {

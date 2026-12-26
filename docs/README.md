@@ -15,6 +15,7 @@
 
 ## 开发与验证
 
+- [Beta 3 后的项目评估](validation/beta3-review.md)区分公开版、当前开发分支和待真机验证的项目，附大工作区对照、草稿恢复与后续优先级。
 - [开发环境](development.md)列出 Xcode、构建输入和测试顺序。[运行时](../runtime/README.md)说明工作台、Linux 系统盘和执行器的构建方法。
 - [架构决策](adr/0003-native-worker-with-project-linux.md)解释 Swift、官方 Worker 和 Linux 的分工。另见[术语](../CONTEXT.md)、[工作区耐久性](design/workspace-durability.md)、[会话恢复](design/session-recovery.md)和[命令调度](design/linux-plugin-scheduling.md)。
 - [真机连接](validation/ipad-device-automation.md)和[独立 UI 测试](../runtime/acceptance/ipad/README.md)说明如何验证已安装的开发包。[开发交接](agents/handoff.md)记录未验证场景与复测优先级。

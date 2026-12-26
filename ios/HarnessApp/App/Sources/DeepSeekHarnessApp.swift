@@ -103,6 +103,32 @@ struct AppView: View {
     }
 }
 
+#if os(iOS)
+private struct KeyboardHelp: View {
+    var body: some View {
+        Form {
+            Section("屏幕键盘") {
+                Text("只剩快捷栏时，轻点输入框，再点快捷栏上的「拼」或键盘图标，选择「显示键盘」。")
+                Text("浮动键盘挡住文字时，可以拖动底部手柄移开。要恢复大键盘，点手柄选择全尺寸，或用两指在键盘上向外张开。")
+            }
+            Section {
+                LabeledContent("打开原生草稿", value: "⌘⇧E")
+                LabeledContent("文件", value: "⌘O")
+                LabeledContent("运行命令", value: "⌘⇧K")
+                LabeledContent("运行状态", value: "⌘⇧I")
+                LabeledContent("将原生草稿放入会话", value: "⌘↩")
+            } header: {
+                Text("外接键盘")
+            } footer: {
+                Text("放入会话后仍需手动发送。在命令面板中，⌘↩ 会直接运行命令。")
+            }
+        }
+        .navigationTitle("键盘与快捷键")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+#endif
+
 /// Linux, preview, session recovery and capabilities: the native state the official page cannot show.
 struct StatusSheet: View {
     @ObservedObject var model: AppModel
@@ -123,6 +149,14 @@ struct StatusSheet: View {
                     }
                     .accessibilityIdentifier("native.network")
                     .disabled(model.host == nil)
+                    #if os(iOS)
+                    NavigationLink {
+                        KeyboardHelp()
+                    } label: {
+                        Label("键盘与快捷键", systemImage: "keyboard")
+                    }
+                    .accessibilityIdentifier("native.keyboardHelp")
+                    #endif
                 }
                 if !model.openingProjects.isEmpty || !model.failedProjects.isEmpty {
                     Section("工作区恢复") {

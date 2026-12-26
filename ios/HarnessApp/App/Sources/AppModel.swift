@@ -77,7 +77,7 @@ final class AppModel: ObservableObject {
     #if os(iOS)
     lazy var composer = NativeComposer(root: root)
     private var draftObservation: AnyCancellable?
-    @Published private(set) var dockedKeyboard = false
+    @Published private(set) var keyboardLayout = WebHost.KeyboardLayout.hidden
     #endif
     @Published private(set) var sessionPhase = "NOT_STARTED"
     @Published private(set) var sessionDiagnosis: String?
@@ -166,7 +166,7 @@ final class AppModel: ObservableObject {
         web = page
         page.onEvent = { [weak self] in self?.webEvent($0) }
         #if os(iOS)
-        page.onDockedKeyboard = { [weak self] in self?.dockedKeyboard = $0 }
+        page.onKeyboardLayout = { [weak self] in self?.keyboardLayout = $0 }
         page.onWorkbenchDraft = { [weak self] session, text in
             self?.composer.record(session: session, text: text)
         }

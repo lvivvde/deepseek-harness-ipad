@@ -17,9 +17,13 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
     #if os(iOS)
     /// The terminal key row; the layout places it above the soft keyboard.
     private(set) var keys: TerminalKeyRow!
-    var onDockedKeyboard: ((Bool) -> Void)?
+    enum KeyboardLayout {
+        case hidden, shortcuts, floating, docked
+        var occupiesBottom: Bool { self == .docked || self == .shortcuts }
+    }
+    var onKeyboardLayout: ((KeyboardLayout) -> Void)?
     var onWorkbenchDraft: ((String, String?) -> Void)?
-    private var dockedKeyboard = false
+    private var keyboardLayout = KeyboardLayout.hidden
     #endif
     private let logs: URL
     private let opening: Task<[String], Error>
@@ -56,7 +60,8 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
         view.scrollView.delegate = self
         view.scrollView.keyboardDismissMode = .interactive
         keys = TerminalKeyRow(page: view)
-        for event in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardDidHideNotification] {
+        for event in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardDidChangeFrameNotification,
+                      UIResponder.keyboardDidHideNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: event, object: nil)
         }
         config.userContentController.add(self, name: "terminalState")
@@ -248,19 +253,29 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
 extension WebHost: UIScrollViewDelegate {
     @objc private func keyboardChanged(_ notification: Notification) {
         guard let window = view.window else { return }
-        let docked: Bool
+        let layout: KeyboardLayout
         if notification.name == UIResponder.keyboardDidHideNotification {
-            docked = false
+            layout = .hidden
         } else {
             guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
             let overlap = window.bounds.intersection(window.convert(frame, from: window.screen.coordinateSpace))
-            // Ignore the hardware shortcut bar and floating keyboards.
-            docked = overlap.height > 90 && overlap.width >= window.bounds.width - 1 && overlap.maxY >= window.bounds.maxY - 1
+            if overlap.isEmpty {
+                layout = .hidden
+            } else if overlap.height <= 90 {
+                layout = .shortcuts
+            } else if overlap.width >= window.bounds.width - 1 && overlap.maxY >= window.bounds.maxY - 1 {
+                layout = .docked
+            } else {
+                layout = .floating
+            }
         }
-        guard docked != dockedKeyboard else { return }
-        dockedKeyboard = docked
+        guard layout != keyboardLayout else { return }
+        let wasDocked = keyboardLayout == .docked
+        keyboardLayout = layout
+        onKeyboardLayout?(layout)
+        let docked = layout == .docked
+        guard docked != wasDocked else { return }
         keys.setKeyboardVisible(docked)
-        onDockedKeyboard?(docked)
 
         // Only the empty session is centered. Give its focused composer the
         // available space above it, keeping the workbench's own bottom padding.
@@ -292,7 +307,7 @@ extension WebHost: UIScrollViewDelegate {
     // the bottom inset may already be zero while a docked keyboard is visible.
     // Leave the editor, history and terminal to scroll independently.
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard dockedKeyboard || scrollView.adjustedContentInset.bottom > 0,
+        guard keyboardLayout == .docked || scrollView.adjustedContentInset.bottom > 0,
               scrollView.contentOffset.y > 0,
               scrollView.zoomScale == 1, !scrollView.isZooming else { return }
         scrollView.contentOffset.y = 0

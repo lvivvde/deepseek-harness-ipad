@@ -161,6 +161,99 @@ final class AcceptanceUITests: XCTestCase {
         checkLayout()
     }
 
+    #if targetEnvironment(simulator)
+    /// Simulated hardware keystrokes must not be inserted into the draft.
+    func testNativeKeyboardShortcuts() throws {
+        let app = try isolated()
+        _ = workbench(app)
+        app.typeKey("e", modifierFlags: [.command, .shift])
+        let draft = app.textViews["native.draft"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        draft.tap()
+        draft.typeText("editing")
+        app.typeKey("o", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["files.new"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["files.close"].firstMatch.tap()
+        app.typeKey("k", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.textViews["command.input"].waitForExistence(timeout: 5))
+        app.buttons["完成"].firstMatch.tap()
+        app.typeKey("i", modifierFlags: [.command, .shift])
+        let help = app.buttons["native.keyboardHelp"].firstMatch
+        XCTAssertTrue(help.waitForExistence(timeout: 5))
+        help.tap()
+        for hint in ["显示键盘", "浮动键盘"] {
+            let text = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", hint)).firstMatch
+            XCTAssertTrue(text.waitForExistence(timeout: 3), hint)
+        }
+        app.navigationBars["键盘与快捷键"].buttons.firstMatch.tap()
+        app.buttons["完成"].firstMatch.tap()
+        XCTAssertEqual(draft.value as? String, "editing")
+    }
+
+    /// A pinch in a landscape simulator can type Backspace before undocking.
+    /// Start the gesture in portrait and rotate with the keyboard floating.
+    func testWorkbenchFloatingKeyboard() throws {
+        let device = XCUIDevice.shared
+        let orientation = device.orientation
+        defer {
+            if (orientation.isPortrait || orientation.isLandscape) && orientation != device.orientation {
+                device.orientation = orientation
+            }
+        }
+        device.orientation = .portrait
+        let app = try isolated()
+        let page = workbench(app)
+        let bottom = app.frame.maxY - page.frame.maxY
+        let editor = page.textViews.firstMatch
+        editor.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
+        let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 3))
+        key.tap()
+        let space = keyboard.keys.matching(
+            NSPredicate(format: "label IN %@", ["空格", "空格键", "space", "Space"])).firstMatch
+        if space.exists { space.tap() }
+        let entered = try XCTUnwrap(editor.value as? String)
+        XCTAssertFalse(entered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        enabled(page.buttons["发送消息"].firstMatch)
+        keyboard.pinch(withScale: 0.43, velocity: -1.8)
+        let tools = app.buttons["native.compose"].firstMatch
+        XCTAssertTrue(tools.waitForExistence(timeout: 5))
+
+        func checkFloating() {
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            XCTAssertLessThan(keyboard.frame.width, app.frame.width * 0.75)
+            XCTAssertTrue(editor.isHittable)
+            XCTAssertTrue(page.frame.contains(editor.frame))
+            XCTAssertEqual(editor.value as? String, entered)
+            XCTAssertEqual(app.frame.maxY - page.frame.maxY, bottom, accuracy: 3)
+        }
+        checkFloating()
+        device.orientation = .landscapeLeft
+        checkFloating()
+        device.orientation = .portrait
+        checkFloating()
+
+        // Use the system keyboard handle, outside the accessibility keys frame.
+        let handle = keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.15))
+        handle.tap()
+        let full = app.buttons.matching(NSPredicate(format: "label IN %@",
+            ["Full", "全屏", "全尺寸", "全尺寸键盘", "完整键盘"])).firstMatch
+        if full.waitForExistence(timeout: 2) {
+            full.tap()
+        } else {
+            handle.press(forDuration: 0.25, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)))
+        }
+        XCTAssertTrue(tools.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
+        XCTAssertLessThanOrEqual(page.frame.maxY, keyboard.frame.minY + 1)
+        XCTAssertTrue(page.frame.contains(editor.frame))
+        XCTAssertEqual(editor.value as? String, entered)
+    }
+    #endif
+
     private func restartAfterEditing(_ app: XCUIApplication, expectingCopy: Bool = true) {
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 3) || app.state == .runningBackgroundSuspended)

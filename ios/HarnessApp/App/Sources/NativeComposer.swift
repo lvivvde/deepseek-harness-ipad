@@ -234,27 +234,32 @@ struct NativeStart: ViewModifier {
     @AppStorage("preferNativeDraft") private var preferNativeDraft = false
     @State private var confirmingForget = false
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     private let accent = Color(red: 0.24, green: 0.43, blue: 0.98)
 
     func body(content: Content) -> some View {
         content.overlay {
             if composer.visible {
                 GeometryReader { proxy in
-                    VStack(spacing: 0) {
-                        header
-                        Spacer(minLength: 8)
-                        VStack(spacing: 18) {
-                            if proxy.size.height > 415 {
-                                Text("探索未至之境").font(.system(size: 30, weight: .semibold))
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            header
+                            Spacer(minLength: 8)
+                            VStack(spacing: 18) {
+                                if proxy.size.height > 415 && !typeSize.isAccessibilitySize {
+                                    Text("探索未至之境").font(.system(size: 30, weight: .semibold))
+                                }
+                                input
+                                footer
                             }
-                            input
-                            footer
+                            .frame(maxWidth: 728)
+                            .padding(.horizontal, proxy.size.width > 570 ? 40 : 16)
+                            Spacer(minLength: 8)
+                            if proxy.size.height > 500 && !typeSize.isAccessibilitySize { Spacer().frame(height: 64) }
                         }
-                        .frame(maxWidth: 728)
-                        .padding(.horizontal, proxy.size.width > 570 ? 40 : 16)
-                        Spacer(minLength: 8)
-                        if proxy.size.height > 500 { Spacer().frame(height: 64) }
+                        .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                     }
+                    .scrollDismissesKeyboard(.never)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(uiColor: .systemBackground).ignoresSafeArea())
                 }
@@ -264,10 +269,10 @@ struct NativeStart: ViewModifier {
         // A floating row intercepts taps on tall drafts before the keyboard
         // opens. Give tools their own space without replacing the WebView.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !composer.visible && model.previewURL == nil && !model.dockedKeyboard {
+            if !composer.visible && model.previewURL == nil && model.keyboardLayout != .docked {
                 ViewThatFits(in: .horizontal) {
                     tools.labelStyle(.titleAndIcon).fixedSize()
-                    tools.labelStyle(.iconOnly)
+                    tools.labelStyle(.iconOnly).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 }
                 .buttonStyle(UtilityButtonStyle())
                 .frame(maxWidth: .infinity)
@@ -275,6 +280,10 @@ struct NativeStart: ViewModifier {
                 .overlay(alignment: .top) { Divider() }
             }
         }
+        // A floating frame followed by didHide can leave the workbench's old
+        // docked inset. The native draft can focus before WebHost exists, so
+        // always let SwiftUI avoid the keyboard while that draft is visible.
+        .ignoresSafeArea(.keyboard, edges: composer.visible || model.keyboardLayout.occupiesBottom ? [] : .bottom)
         .animation(reducedMotion ? nil : .easeOut(duration: 0.16), value: composer.visible)
         .sheet(isPresented: $showingCommand) { CommandPanel(model: model) }
         .sheet(isPresented: $showingFiles) { WorkspaceBrowser(model: model) }
@@ -305,7 +314,7 @@ struct NativeStart: ViewModifier {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             Image(systemName: "chevron.left.forwardslash.chevron.right")
                 .font(.system(size: 18, weight: .bold)).foregroundStyle(accent)
             ViewThatFits(in: .horizontal) {
@@ -313,7 +322,8 @@ struct NativeStart: ViewModifier {
                     Text("deepseek").font(.system(size: 21, weight: .bold, design: .rounded))
                     badge
                 }.fixedSize()
-                badge
+                badge.fixedSize()
+                Color.clear.frame(width: 0, height: 0)
             }
             Spacer()
             recovery.buttonStyle(UtilityButtonStyle())
@@ -322,6 +332,7 @@ struct NativeStart: ViewModifier {
             status.buttonStyle(UtilityButtonStyle())
         }
         .labelStyle(.iconOnly)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.horizontal, 16).padding(.vertical, 8)
     }
 
@@ -400,30 +411,37 @@ struct NativeStart: ViewModifier {
                         }
                         .disabled(composer.transferring)
                     } label: {
-                        Label("本地草稿", systemImage: "clock.arrow.circlepath")
-                            .font(.subheadline).frame(minHeight: 40)
+                        ViewThatFits(in: .horizontal) {
+                            Label("本地草稿", systemImage: "clock.arrow.circlepath").fixedSize()
+                            Image(systemName: "clock.arrow.circlepath")
+                        }
+                        .font(.subheadline).frame(minWidth: 44, minHeight: 44)
                     }
+                    .accessibilityLabel("本地草稿")
                     .accessibilityIdentifier("native.history")
                     .confirmationDialog("删除上次放入会话的本地副本？", isPresented: $confirmingForget, titleVisibility: .visible) {
                         Button("删除副本", role: .destructive) { composer.forget() }
                     }
-                } else {
+                } else if !typeSize.isAccessibilitySize {
                     Label("本地草稿", systemImage: "square.and.pencil")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 Button {
                     focused = false
                     Task { if let web = model.web { await composer.transfer(to: web) } }
                 } label: {
-                    Label("放入会话", systemImage: "arrow.up.right")
-                        .labelStyle(.titleAndIcon)
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14).frame(height: 40)
-                        .background(accent, in: Capsule())
-                        .foregroundStyle(.white)
-                        .opacity(canTransfer ? 1 : 0.62)
+                    ViewThatFits(in: .horizontal) {
+                        Label("放入会话", systemImage: "arrow.up.right").fixedSize()
+                        Text("放入会话").fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 14).padding(.vertical, 4).frame(minHeight: 44)
+                    .background(accent, in: Capsule())
+                    .foregroundStyle(.white)
+                    .opacity(canTransfer ? 1 : 0.62)
                 }
+                .layoutPriority(1)
                 .accessibilityIdentifier("native.transfer")
                 .buttonStyle(.plain)
                 .keyboardShortcut(.return, modifiers: .command)
@@ -459,6 +477,7 @@ struct NativeStart: ViewModifier {
                 } label: {
                     Label(composer.text.isEmpty ? "打开工作台" : "保留草稿，打开工作台", systemImage: "rectangle.split.2x1")
                         .padding(.vertical, 8)
+                        .frame(minHeight: 44)
                 }
                 .accessibilityIdentifier("native.workbench")
             } else {

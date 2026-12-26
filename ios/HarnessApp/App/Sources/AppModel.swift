@@ -71,6 +71,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var webFailure: String?
     #if os(iOS)
     lazy var composer = NativeComposer(root: root)
+    @Published private(set) var dockedKeyboard = false
     #endif
     @Published private(set) var sessionPhase = "NOT_STARTED"
     @Published private(set) var sessionDiagnosis: String?
@@ -154,6 +155,9 @@ final class AppModel: ObservableObject {
                            logs: root.appendingPathComponent("logs"), opening: opening)
         web = page
         page.onEvent = { [weak self] in self?.webEvent($0) }
+        #if os(iOS)
+        page.onDockedKeyboard = { [weak self] in self?.dockedKeyboard = $0 }
+        #endif
         webStarted = true
         startup.mark(.web)
         page.start { [weak self] in self?.webFailure = $0 }

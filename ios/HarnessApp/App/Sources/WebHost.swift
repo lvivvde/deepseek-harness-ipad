@@ -17,6 +17,8 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
     #if os(iOS)
     /// The terminal key row; the layout places it above the soft keyboard.
     private(set) var keys: TerminalKeyRow!
+    var onDockedKeyboard: ((Bool) -> Void)?
+    private var dockedKeyboard = false
     #endif
     private let logs: URL
     private let opening: Task<Void, Error>
@@ -50,8 +52,12 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "native")
         config.userContentController.add(self, name: "log")
         #if os(iOS)
+        view.scrollView.delegate = self
         view.scrollView.keyboardDismissMode = .interactive
         keys = TerminalKeyRow(page: view)
+        for event in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardDidHideNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: event, object: nil)
+        }
         config.userContentController.add(self, name: "terminalState")
         config.userContentController.addUserScript(WKUserScript(source: TerminalKeyRow.bridgeScript,
                                                                 injectionTime: .atDocumentEnd, forMainFrameOnly: true))
@@ -219,3 +225,52 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
         try? handle.write(contentsOf: line + Data("\n".utf8))
     }
 }
+
+#if os(iOS)
+extension WebHost: UIScrollViewDelegate {
+    @objc private func keyboardChanged(_ notification: Notification) {
+        guard let window = view.window else { return }
+        let docked: Bool
+        if notification.name == UIResponder.keyboardDidHideNotification {
+            docked = false
+        } else {
+            guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            let overlap = window.bounds.intersection(window.convert(frame, from: window.screen.coordinateSpace))
+            // Ignore the hardware shortcut bar and floating keyboards.
+            docked = overlap.height > 90 && overlap.width >= window.bounds.width - 1 && overlap.maxY >= window.bounds.maxY - 1
+        }
+        guard docked != dockedKeyboard else { return }
+        dockedKeyboard = docked
+        keys.setKeyboardVisible(docked)
+        onDockedKeyboard?(docked)
+
+        // Only the empty session is centered. Give its focused composer the
+        // available space above it, keeping the workbench's own bottom padding.
+        guard trusted(view.url) else { return }
+        view.evaluateJavaScript("""
+        (() => {
+          const id = 'harness-docked-keyboard';
+          document.getElementById(id)?.remove();
+          if (!\(docked)) return;
+          const style = document.createElement('style');
+          style.id = id;
+          style.textContent = `
+            [data-content-phase="hero"] > [data-conversation-scroll] > [data-composer-seat]:focus-within {
+              margin-block-start: auto;
+            }
+          `;
+          document.head.appendChild(style);
+        })()
+        """)
+    }
+
+    // OfficialPage already fits above the keyboard. WebKit can also pan the entire
+    // full-height page to reveal the caret at its old position. Keep the root in
+    // place, leaving the editor, history and terminal to scroll independently.
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView.adjustedContentInset.bottom > 0, scrollView.contentOffset.y > 0,
+              scrollView.zoomScale == 1, !scrollView.isZooming else { return }
+        scrollView.contentOffset.y = 0
+    }
+}
+#endif

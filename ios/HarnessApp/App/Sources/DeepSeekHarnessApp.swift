@@ -306,30 +306,19 @@ struct WebView: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
-/// The official page with the terminal key row held to the top of the keyboard. SwiftUI rebuilds the
-/// container when the preview layout changes; the page and the row move into the new one.
+/// SwiftUI already ends this container at the keyboard. Reserve space for the terminal
+/// keys only while visible, so the terminal can fit its last row above them.
 struct OfficialPage: UIViewRepresentable {
     let web: WebHost
     func makeUIView(context: Context) -> UIView {
-        let container = UIView()
+        let container = UIStackView()
+        container.axis = .vertical
         container.backgroundColor = .systemBackground
         let page = web.view, keys = web.keys!
         for child in [page, keys] as [UIView] {
             child.removeFromSuperview()
-            child.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(child)
+            container.addArrangedSubview(child)
         }
-        let height = keys.heightAnchor.constraint(equalToConstant: 0)
-        NSLayoutConstraint.activate([
-            page.topAnchor.constraint(equalTo: container.topAnchor),
-            page.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            page.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            page.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            keys.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            keys.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            keys.bottomAnchor.constraint(equalTo: container.keyboardLayoutGuide.topAnchor), height
-        ])
-        keys.onVisibility = { height.constant = $0 ? 44 : 0 }
         return container
     }
     func updateUIView(_ uiView: UIView, context: Context) {}

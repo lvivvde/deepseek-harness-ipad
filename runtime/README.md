@@ -20,7 +20,9 @@ make web
 
 ## 构建 Linux
 
-`inputs.lock.json` 锁定 Debian 快照 `20261003T000000Z` 的 135 个 arm64 软件包、Alpine 内核、modloop 和 Node 24.21.0。工作台已包含 Harness，系统盘只单独补入锁定的 pnpm 包，移除了旧的 `/opt/harness`。系统盘从 1,024 MiB 减到 512 MiB。
+`inputs.lock.json` 锁定 Debian 快照 `20261003T000000Z` 的 136 个软件包、Alpine 内核、modloop 和 Node 24.21.0。工作台已包含 Harness，系统盘只单独补入锁定的 pnpm 包，移除了旧的 `/opt/harness`。系统盘从 1,024 MiB 减到 512 MiB。
+
+从 Beta 2 更新时需重新准备 Linux 输入、系统盘、启动文件和开源声明。新增的 `libc-bin` 与 `libc6` 版本一致，提供 `C.UTF-8` 字符数据。构建会检查 `/usr/lib/locale/C.utf8/LC_CTYPE`。在真机交互终端运行 `locale charmap` 应显示 `UTF-8`，再用拼音选字和退格验证行编辑。验收步骤见[键盘和中文输入法](../docs/validation/issue23-keyboard.md)。
 
 在 Linux 的区分大小写文件系统中构建。需 Python 3.11+、ar、cpio、mke2fs、unsquashfs。下面以 Linux 也有本仓库副本为例，准备干净的 `build/system` 和 `build/guest` 输出路径。`build/sources/cache/pnpm.tgz` 可取自发行的 `sources-linux.tar`，或按[发布指南](release/README.md)重新下载。先取得固定的 guest 输入，已有校验过的文件可用 `--cache` 复用。
 

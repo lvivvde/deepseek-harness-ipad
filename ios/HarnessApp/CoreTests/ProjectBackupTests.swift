@@ -94,6 +94,10 @@ final class ProjectBackupTests: XCTestCase {
         try payload.write(to: dir.appendingPathComponent("图形.bin"))
         try Data("exit 0".utf8).write(to: dir.appendingPathComponent("run"))
         try files.setAttributes([.posixPermissions: 0o751], ofItemAtPath: dir.path + "/run")
+        // Cross several sync batches and leave a partial one at the end.
+        for number in 0..<70 {
+            try Data([UInt8(number)]).write(to: dir.appendingPathComponent("part-\(number)"))
+        }
         try source.openWorkspaces()
         let archive = try source.backupProject(project.id)
         let target = try launch("second")
@@ -104,6 +108,10 @@ final class ProjectBackupTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: path + "/.git/HEAD", encoding: .utf8), "ref: refs/heads/main\n")
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path + "/图形.bin")), payload)
         XCTAssertEqual(try files.attributesOfItem(atPath: path + "/run")[.posixPermissions] as? Int, 0o751)
+        for number in 0..<70 {
+            let part = URL(fileURLWithPath: path + "/part-\(number)")
+            XCTAssertEqual(try Data(contentsOf: part), Data([UInt8(number)]))
+        }
         XCTAssertEqual(try files.attributesOfItem(atPath: path)[.posixPermissions] as? Int, 0o755)
         XCTAssertFalse(files.fileExists(atPath: path + "/.plan500-identity"))
     }

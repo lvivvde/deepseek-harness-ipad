@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import os
 
 /// A single workspace, never the app container, journal or guest. Only a new,
 /// private staging directory can become the destination of a restore.
@@ -191,6 +192,22 @@ public enum WorkspaceArchive {
         }
     }
 
+    /// Keep a small bound on open descriptors. Each file gets a full flush,
+    /// including the last partial batch, before the project is published.
+    private static func flush(_ files: inout [Int32]) throws {
+        guard !files.isEmpty else { return }
+        let batch = files
+        files.removeAll()
+        let failed = OSAllocatedUnfairLock(initialState: false)
+        DispatchQueue.concurrentPerform(iterations: batch.count) { index in
+            let fd = batch[index]
+            defer { close(fd) }
+            do { try fullSync(fd) }
+            catch { failed.withLock { $0 = true } }
+        }
+        if failed.withLock({ $0 }) { throw Failure.io }
+    }
+
     public static func restore(from url: URL, in staging: String) throws -> Data {
         let input = try Stream(url, writing: false)
         guard try input.read(magic.count) == magic else { throw Failure.invalid }
@@ -202,6 +219,8 @@ public enum WorkspaceArchive {
         defer { close(root) }
         let files = WorkspaceFiles(root: workspace)
         var folders: [Item] = []
+        var unsynced: [Int32] = []
+        defer { for fd in unsynced { close(fd) } }
         var recovered: WorkspaceStore?
         while true {
             let frame = try input.next()
@@ -209,6 +228,7 @@ public enum WorkspaceArchive {
             let item = try JSONDecoder().decode(Item.self, from: frame)
             try item.check()
             if item.kind == .draft {
+                try flush(&unsynced)
                 guard let status = item.status, item.size <= draftLimit else { throw Failure.invalid }
                 let store = try recovered ?? WorkspaceStore(workspace: workspace, state: state)
                 recovered = store
@@ -233,7 +253,7 @@ public enum WorkspaceArchive {
             }
             let fd = withCName(name) { openat(parent, $0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600) }
             guard fd >= 0 else { throw Failure.io }
-            defer { close(fd) }
+            unsynced.append(fd)
             var left = item.size
             while left > 0 {
                 let n = min(left, chunk)
@@ -241,8 +261,9 @@ public enum WorkspaceArchive {
                 left -= n
             }
             guard fchmod(fd, item.mode) == 0 else { throw Failure.io }
-            try fullSync(fd)
+            if unsynced.count == 32 { try flush(&unsynced) }
         }
+        try flush(&unsynced)
         var extra: UInt8 = 0
         guard try bytes(input.fd, 32) == Data(input.digest.finalize()), Darwin.read(input.fd, &extra, 1) == 0 else {
             throw Failure.invalid

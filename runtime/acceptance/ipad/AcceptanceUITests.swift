@@ -99,6 +99,27 @@ final class AcceptanceUITests: XCTestCase {
         XCTAssertFalse(app.buttons["native.recover"].firstMatch.exists)
     }
 
+    private func hideDockedKeyboard(_ keyboard: XCUIElement) {
+        // iPad's hide-keyboard key is in the bottom right of the docked keyboard.
+        keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.90)).tap()
+    }
+
+    private func workbenchTools(in app: XCUIApplication) -> [String] {
+        var names = ["native.compose", "native.files", "native.command", "native.status"]
+        if app.buttons["native.recover"].firstMatch.exists { names.append("native.recover") }
+        return names
+    }
+
+    private func checkWorkbenchTools(_ app: XCUIApplication, page: XCUIElement, avoiding controls: [XCUIElement] = []) {
+        for name in workbenchTools(in: app) {
+            let tool = app.buttons[name].firstMatch
+            XCTAssertTrue(tool.waitForExistence(timeout: 5))
+            XCTAssertTrue(tool.isHittable, name)
+            XCTAssertFalse(tool.frame.intersects(page.frame), "\(name) covers workbench content")
+            for control in controls { XCTAssertFalse(tool.frame.intersects(control.frame), name) }
+        }
+    }
+
     /// Use the on-screen keyboard. typeText simulates hardware input and can hide it.
     func testWorkbenchDockedKeyboard() throws {
         let device = XCUIDevice.shared
@@ -119,14 +140,6 @@ final class AcceptanceUITests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
         let hint = app.staticTexts["native.keyboardHint"].firstMatch
-        func checkTools() {
-            for name in ["native.compose", "native.files", "native.command", "native.status"] {
-                let tool = app.buttons[name].firstMatch
-                XCTAssertTrue(tool.waitForExistence(timeout: 5))
-                XCTAssertTrue(tool.isHittable)
-                XCTAssertFalse(tool.frame.intersects(page.frame), "\(name) covers workbench content")
-            }
-        }
         func checkDocked() {
             // A keyboard element can survive at zero height, or expose only shortcuts.
             XCTAssertTrue(key.waitForExistence(timeout: 5), "Expected a full keyboard, not just the shortcut bar")
@@ -151,14 +164,14 @@ final class AcceptanceUITests: XCTestCase {
             XCTAssertTrue(send.exists)
             XCTAssertTrue(page.frame.contains(send.frame))
             XCTAssertLessThanOrEqual(page.frame.maxY - send.frame.maxY, 60)
-            for name in ["native.compose", "native.files", "native.command", "native.status"] {
+            for name in workbenchTools(in: app) {
                 let tool = app.buttons[name].firstMatch
                 if tool.exists {
                     XCTAssertFalse(tool.frame.intersects(send.frame), "\(name) covers Send")
                 }
             }
         }
-        checkTools()
+        checkWorkbenchTools(app, page: page)
         XCTAssertFalse(hint.exists)
         editor.tap()
         checkLayout()
@@ -168,9 +181,8 @@ final class AcceptanceUITests: XCTestCase {
         checkDocked()
         device.orientation = .landscapeLeft
         checkLayout()
-        // iPad's hide-keyboard key is in the bottom right of the docked keyboard.
-        keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.90)).tap()
-        checkTools()
+        hideDockedKeyboard(keyboard)
+        checkWorkbenchTools(app, page: page)
         XCTAssertFalse(keyboard.exists && keyboard.frame.height > 90)
         // A single tap must bring back a usable keyboard without a recovery gesture.
         editor.tap()
@@ -211,31 +223,35 @@ final class AcceptanceUITests: XCTestCase {
         guard app.frame.height > app.frame.width, docked() else { throw XCTSkip("未能切到竖屏全键盘。") }
         device.orientation = .landscapeLeft
         guard app.frame.width > app.frame.height, docked() else { throw XCTSkip("未能恢复横屏全键盘。") }
-        keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.90)).tap()
+        hideDockedKeyboard(keyboard)
+        let settled = Date(timeIntervalSinceNow: 6)
 
         // A zero-height keyboard element can outlive its keys. Look for the system shortcut itself.
         let shortcut = elements.matching(NSPredicate(format: "label IN %@", ["Keyboard", "键盘", "拼"])).firstMatch
-        guard shortcut.waitForExistence(timeout: 5), shortcut.frame.midY > app.frame.maxY - 104,
-              !shortcut.frame.isEmpty, shortcut.frame.width < 82, shortcut.frame.height < 82,
-              !(keyboard.exists && keyboard.frame.height > 90), !(key.exists && key.isHittable) else {
+        func shortcutsOnly() -> Bool {
+            shortcut.exists && shortcut.frame.midY > app.frame.maxY - 104
+                && !shortcut.frame.isEmpty && shortcut.frame.width < 82 && shortcut.frame.height < 82
+                && !(keyboard.exists && keyboard.frame.height > 90) && !(key.exists && key.isHittable)
+        }
+        guard shortcut.waitForExistence(timeout: 5), shortcutsOnly() else {
             throw XCTSkip("收起全键盘后未复现仅保留系统快捷栏的状态。")
         }
         let hint = elements.matching(identifier: "native.keyboardHint").firstMatch
-        XCTAssertTrue(hint.waitForExistence(timeout: 5))
-        XCTAssertTrue(hint.label.contains("显示键盘"))
-        XCTAssertTrue(!hint.frame.isEmpty && app.frame.contains(hint.frame))
-        XCTAssertTrue(shortcut.isHittable)
-        XCTAssertFalse(hint.frame.intersects(shortcut.frame))
-        var tools = ["native.compose", "native.files", "native.command", "native.status"]
-        if app.buttons["native.recover"].firstMatch.exists { tools.append("native.recover") }
-        for name in tools {
-            let tool = app.buttons[name].firstMatch
-            XCTAssertTrue(tool.waitForExistence(timeout: 5))
-            XCTAssertTrue(tool.isHittable, name)
-            XCTAssertFalse(tool.frame.intersects(page.frame), name)
-            XCTAssertFalse(tool.frame.intersects(hint.frame), name)
-            XCTAssertFalse(tool.frame.intersects(shortcut.frame), name)
+        func checkShortcuts() {
+            XCTAssertTrue(shortcutsOnly())
+            XCTAssertTrue(hint.waitForExistence(timeout: 5))
+            XCTAssertTrue(hint.label.contains("显示键盘"))
+            XCTAssertTrue(!hint.frame.isEmpty && app.frame.contains(hint.frame))
+            XCTAssertTrue(shortcut.isHittable)
+            XCTAssertFalse(hint.frame.intersects(shortcut.frame))
+            checkWorkbenchTools(app, page: page, avoiding: [hint, shortcut])
         }
+        checkShortcuts()
+        Thread.sleep(until: settled)
+        checkShortcuts()
+        XCTAssertTrue(editor.isHittable)
+        editor.tap()
+        if !docked() { checkShortcuts() }
     }
     #endif
 
@@ -303,6 +319,7 @@ final class AcceptanceUITests: XCTestCase {
         func checkFloating() {
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
             XCTAssertLessThan(keyboard.frame.width, app.frame.width * 0.75)
+            XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "native.keyboardHint").firstMatch.exists)
             XCTAssertTrue(editor.isHittable)
             XCTAssertTrue(page.frame.contains(editor.frame))
             XCTAssertEqual(editor.value as? String, entered)

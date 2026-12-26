@@ -2,11 +2,12 @@ import CoreGraphics
 
 public enum KeyboardLayout: Sendable {
     case hidden, shortcuts, floating, docked
+    private static let shortcutHeight: CGFloat = 90
 
     public var occupiesBottom: Bool { self == .docked || self == .shortcuts }
 
     public enum Toolbar: Equatable, Sendable {
-        case standard, sides(width: CGFloat), raised(bottom: CGFloat)
+        case standard, sides(width: CGFloat), split(width: CGFloat), raised(bottom: CGFloat)
     }
 
     /// iPad can keep a centered shortcut strip over the focused editor's tools
@@ -15,7 +16,11 @@ public enum KeyboardLayout: Sendable {
         guard self == .shortcuts || (self == .hidden && editorFocused) else { return .standard }
         let side = ((width - 400) / 2).rounded(.down)
         // Five 44-point targets, 4-point gaps, and a margin at either edge.
-        return side >= 260 ? .sides(width: side) : .raised(bottom: 72)
+        if side >= 260 { return .sides(width: side) }
+        // A portrait mini can fit the hint and two icons on the left and
+        // three icons on the right without taking any height from the page.
+        let compactSide = ((width - 376) / 2).rounded(.down)
+        return compactSide >= 180 ? .split(width: compactSide) : .raised(bottom: 72)
     }
 
     /// The keyboard frame and window bounds must be in the same coordinate space.
@@ -25,16 +30,30 @@ public enum KeyboardLayout: Sendable {
             self = .hidden
         } else if overlap.width >= window.width - 1 && overlap.maxY >= window.maxY - 1 {
             // A full keyboard can overlap just a thin strip of a multitasking window.
-            self = frame.height <= 90 ? .shortcuts : .docked
+            self = frame.height <= Self.shortcutHeight ? .shortcuts : .docked
         } else {
             self = .floating
         }
     }
 
-    /// A hide can follow an undock. Keep the floating layout until the next
-    /// frame notification instead of treating that transition as a shortcut bar.
-    public func afterHide(frame: CGRect, in window: CGRect) -> KeyboardLayout {
-        if KeyboardLayout(frame: frame, in: window) == .shortcuts { return .shortcuts }
-        return self == .floating ? .floating : .hidden
+    /// Undocking can deliver both hide notifications and a final pair of
+    /// zero-height frames while the same editor keeps its floating keyboard.
+    public struct Tracker {
+        public init() {}
+        public var editorFocused = false {
+            didSet { if !editorFocused { floatingWhileEditing = false } }
+        }
+        private var reported = KeyboardLayout.hidden
+        private var floatingWhileEditing = false
+        public var layout: KeyboardLayout { floatingWhileEditing ? .floating : reported }
+
+        public mutating func update(frame: CGRect, in window: CGRect, didHide: Bool = false) {
+            let next = KeyboardLayout(frame: frame, in: window)
+            if frame.height > 0 {
+                floatingWhileEditing = editorFocused && next == .floating && frame.height > KeyboardLayout.shortcutHeight
+                    && (!didHide || floatingWhileEditing)
+            }
+            reported = didHide && next != .shortcuts ? .hidden : next
+        }
     }
 }

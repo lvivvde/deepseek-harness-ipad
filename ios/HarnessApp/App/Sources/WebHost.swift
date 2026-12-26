@@ -21,7 +21,12 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
     var onKeyboardLayout: ((KeyboardLayout) -> Void)?
     var onEditorFocus: ((Bool) -> Void)?
     var onWorkbenchDraft: ((String, String?) -> Void)?
-    private var keyboardLayout = KeyboardLayout.hidden
+    private var keyboard = KeyboardLayout.Tracker() {
+        didSet {
+            if oldValue.editorFocused != keyboard.editorFocused { onEditorFocus?(keyboard.editorFocused) }
+            if oldValue.layout != keyboard.layout { onKeyboardLayout?(keyboard.layout) }
+        }
+    }
     #endif
     private let logs: URL
     private let opening: Task<WorkspaceLaunch, Error>
@@ -157,7 +162,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
         guard let origin else { return }
         #if os(iOS)
         keys.reset()
-        onEditorFocus?(false)
+        keyboard.editorFocused = false
         #endif
         append(Data(#"{"event":"webcontent-terminated"}"#.utf8))
         onEvent?("webcontent-terminated")
@@ -222,7 +227,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
         if message.name == "terminalState" {
             if trusted(message.frameInfo), let state = message.body as? [String: Any] {
                 keys.update(state)
-                onEditorFocus?(state["editing"] as? Bool == true)
+                keyboard.editorFocused = state["editing"] as? Bool == true
             }
             return
         }
@@ -254,7 +259,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
 #if os(iOS)
 extension WebHost: UIScrollViewDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        onEditorFocus?(false)
+        keyboard.editorFocused = false
     }
 
     @objc private func keyboardChanged(_ notification: Notification) {
@@ -263,13 +268,9 @@ extension WebHost: UIScrollViewDelegate {
         let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
         guard didHide || frame != nil else { return }
         let localFrame = window.convert(frame ?? .zero, from: window.screen.coordinateSpace)
-        let layout = didHide ? keyboardLayout.afterHide(frame: localFrame, in: window.bounds)
-                             : KeyboardLayout(frame: localFrame, in: window.bounds)
-        guard layout != keyboardLayout else { return }
-        let wasDocked = keyboardLayout == .docked
-        keyboardLayout = layout
-        onKeyboardLayout?(layout)
-        let docked = layout == .docked
+        let wasDocked = keyboard.layout == .docked
+        keyboard.update(frame: localFrame, in: window.bounds, didHide: didHide)
+        let docked = keyboard.layout == .docked
         guard docked != wasDocked else { return }
         keys.setKeyboardVisible(docked)
 
@@ -303,7 +304,7 @@ extension WebHost: UIScrollViewDelegate {
     // the bottom inset may already be zero while a docked keyboard is visible.
     // Leave the editor, history and terminal to scroll independently.
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard keyboardLayout == .docked || scrollView.adjustedContentInset.bottom > 0,
+        guard keyboard.layout == .docked || scrollView.adjustedContentInset.bottom > 0,
               scrollView.contentOffset.y > 0,
               scrollView.zoomScale == 1, !scrollView.isZooming else { return }
         scrollView.contentOffset.y = 0

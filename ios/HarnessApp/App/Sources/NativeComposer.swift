@@ -307,6 +307,17 @@ struct NativeStart: ViewModifier {
                 toolButtons(iconSpacing: 4).padding(.horizontal, 12).frame(width: width)
             }
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        case .split(let width):
+            HStack(spacing: 0) {
+                HStack(spacing: 4) {
+                    keyboardHint.frame(width: 72)
+                    draftButtons
+                }.frame(width: width)
+                Spacer(minLength: 0)
+                HStack(spacing: 4) { workspaceButtons }.frame(width: width)
+            }
+            .labelStyle(.iconOnly)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         case .raised(let bottom):
             // This inset replaces automatic avoidance for a short keyboard
             // frame; otherwise a reported bar would be counted twice.
@@ -330,20 +341,28 @@ struct NativeStart: ViewModifier {
 
     private func tools(spacing: CGFloat) -> some View {
         HStack(spacing: spacing) {
-            Button { composer.show() } label: {
-                Label("草稿", systemImage: composer.text.isEmpty ? "square.and.pencil" : "pencil.and.list.clipboard")
-                    .overlay(alignment: .topTrailing) {
-                        if !composer.text.isEmpty { Circle().fill(accent).frame(width: 7, height: 7).offset(x: 4, y: -3) }
-                    }
-            }
-            .accessibilityLabel("原生草稿")
-            .accessibilityIdentifier("native.compose")
-            .keyboardShortcut("e", modifiers: [.command, .shift])
-            recovery
-            files
-            command
-            status
+            draftButtons
+            workspaceButtons
         }
+    }
+
+    @ViewBuilder private var draftButtons: some View {
+        Button { composer.show() } label: {
+            Label("草稿", systemImage: composer.text.isEmpty ? "square.and.pencil" : "pencil.and.list.clipboard")
+                .overlay(alignment: .topTrailing) {
+                    if !composer.text.isEmpty { Circle().fill(accent).frame(width: 7, height: 7).offset(x: 4, y: -3) }
+                }
+        }
+        .accessibilityLabel("原生草稿")
+        .accessibilityIdentifier("native.compose")
+        .keyboardShortcut("e", modifiers: [.command, .shift])
+        recovery
+    }
+
+    @ViewBuilder private var workspaceButtons: some View {
+        files
+        command
+        status
     }
 
     // A hardware keyboard can also leave the shortcut bar visible. Keep this

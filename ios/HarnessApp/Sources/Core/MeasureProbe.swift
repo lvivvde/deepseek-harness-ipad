@@ -40,6 +40,8 @@ import os
 ///   installs it in the terminal, starts its dev server as a service, opens the forwarded preview and
 ///   times five native edits to the HMR update over the preview's own WebSocket. Closing the preview
 ///   leaves the server running.
+/// - `preview-warm`: after a passing preview and confirmed service stop, time one more installation
+///   using only the same VM's npm cache. Neither installation counts toward the #23 thresholds.
 /// Each phase writes `<root>/probe/measure-<phase>.json` with numbers and fixed codes only, tagged with
 /// the launch's `run` id and marked `done` once final.
 public enum MeasureProbe {
@@ -48,7 +50,7 @@ public enum MeasureProbe {
         case execution, executionHold = "execution-hold", executionStale = "execution-stale"
         case network
         case gitFetch = "git-fetch", gitPush = "git-push", gitKeep = "git-keep"
-        case preview
+        case preview, previewWarm = "preview-warm"
     }
 
     /// The #23 thresholds, in milliseconds. A miss is a failure; they are never relaxed to pass.
@@ -88,6 +90,8 @@ public enum MeasureProbe {
         public var user: TimeInterval = 1800
         /// How long one line in the probe's terminal may run.
         public var line: TimeInterval = 3600
+        /// A shorter startup budget for tests. It cannot extend the #23 server limit.
+        public var previewReady: TimeInterval = Double(PreviewLimit.serverReady) / 1_000
         public init() {}
     }
 
@@ -112,7 +116,7 @@ public enum MeasureProbe {
             case .gitFetch: try gitFetch(host, project, remote, timing, &record)
             case .gitPush: try gitPush(host, project, timing, &record)
             case .gitKeep: try gitKeep(host, project, remote, timing, &record)
-            case .preview: try preview(host, timing, &record)
+            case .preview, .previewWarm: try preview(phase, host, timing, &record)
             }
         } catch let error as AppError {
             record["failure"] = error.code
@@ -599,7 +603,9 @@ public enum MeasureProbe {
         record["passed"] = missed.isEmpty && host.bootCount == 1
     }
 
-    private static func preview(_ host: AppHost, _ timing: Timing, _ record: inout [String: Any]) throws {
+    private static func preview(_ phase: Phase, _ host: AppHost, _ timing: Timing, _ record: inout [String: Any]) throws {
+        var passed = false
+        defer { record["passed"] = passed }
         guard let fixture = FileManager.default.contents(atPath: host.registry.root + "/probe/vite-hmr.tar") else {
             throw AppError("FIXTURE_MISSING")
         }
@@ -617,36 +623,90 @@ public enum MeasureProbe {
         let shell = try Shell(host, "acc-preview-" + runId, mount, timing)
         defer { shell.close() }
         record["unpack.exitCode"] = shell.run("tar -xf vite-hmr.tar && rm vite-hmr.tar") ?? -1
+        guard record["unpack.exitCode"] as? Int == 0 else { throw AppError("UNPACK_FAILED") }
         var install: Int?
         record["installMs"] = ms(time { install = shell.run("npm ci --no-audit --no-fund") })
         record["install.exitCode"] = install ?? -1
-        write(host, .preview, record)
+        write(host, phase, record)
         guard install == 0 else { throw AppError("INSTALL_FAILED") }
+        let previewPassed = try previewServer(phase, host, mount, timing, &record)
+        if phase == .previewWarm { record["preview.passed"] = previewPassed }
+        guard record["service.stopped"] as? Bool == true else { throw AppError("SERVICE_STOP_FAILED") }
+        guard previewPassed else { return }
+        guard phase == .previewWarm else { passed = true; return }
 
+        // npm ci replaces node_modules. Run it only after the dedicated fixture's service has stopped.
+        write(host, phase, record)
+        var warm: Int?
+        record["warmInstallMs"] = ms(time { warm = shell.run("npm ci --offline --no-audit --no-fund") })
+        record["warmInstall.exitCode"] = warm ?? -1
+        record["warmInstall.ok"] = warm == 0
+        guard warm == 0 else { throw AppError("WARM_INSTALL_FAILED") }
+        passed = true
+    }
+
+    private static func previewServer(_ phase: Phase, _ host: AppHost, _ mount: String, _ timing: Timing,
+                                      _ record: inout [String: Any]) throws -> Bool {
         // The dev server runs unleased and read-only, so the native edits below commit at once.
         let service = "vite-" + runId
         let started = Date()
+        let deadline = started.addingTimeInterval(min(timing.previewReady, Double(PreviewLimit.serverReady) / 1_000))
         let start = host.handle(["operation": "service-start", "serviceId": service, "cwd": mount,
                                  "command": "exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5173 --strictPort --configLoader native"])
-        record["service.start"] = start["pid"] != nil ? "STARTED" : describe(start)
-        defer { _ = host.handle(["operation": "service-stop", "serviceId": service]) }
-        func listed() -> Bool {
-            ((host.handle(["operation": "preview-ports"])["ports"] as? [[String: Any]]) ?? []).contains { $0["port"] as? Int == 5173 }
+        record["service.start"] = start["pid"] is Int ? "STARTED" : describe(start)
+        guard start["pid"] is Int else { throw AppError("SERVICE_START_FAILED") }
+        defer {
+            let stop = host.handle(["operation": "service-stop", "serviceId": service])
+            record["service.stopped"] = stop["stopped"] as? Bool == true
         }
-        record["service.listening"] = wait(Double(PreviewLimit.combined) / 1000, 0.25, listed)
+        record["service.listening"] = false
+        func requireRunning() throws {
+            let status = host.handle(["operation": "service-read", "serviceId": service])
+            if let exit = status["exited"] as? [String: Any] {
+                // Keep only fixed categories. Service output can contain paths and credentials.
+                let output = status["output"] as? String ?? ""
+                let reasons = [("exec: node: not found", "NODE_NOT_FOUND"), ("Permission denied", "PERMISSION_DENIED"),
+                               ("EACCES", "PERMISSION_DENIED"), ("Cannot find native binding", "NATIVE_BINDING_MISSING"),
+                               ("MODULE_NOT_FOUND", "MODULE_NOT_FOUND"), ("EADDRINUSE", "PORT_IN_USE")]
+                record["service.exited"] = true
+                record["service.exitCode"] = exit["code"] as? Int ?? -1
+                record["service.reason"] = reasons.first { output.contains($0.0) }?.1 ?? "OTHER"
+                throw AppError("SERVICE_EXITED")
+            }
+            guard status["exited"] is NSNull else { throw AppError("SERVICE_READ_FAILED") }
+        }
+        // Listening and serving the page share the same startup budget.
+        func ready(_ check: () throws -> Bool) throws -> Bool {
+            while Date() < deadline {
+                try requireRunning()
+                if try check() { return true }
+                Thread.sleep(forTimeInterval: min(0.25, max(0, deadline.timeIntervalSinceNow)))
+            }
+            return false
+        }
+        let listening = try ready {
+            guard let ports = host.handle(["operation": "preview-ports"])["ports"] as? [[String: Any]] else {
+                throw AppError("PREVIEW_PORTS_FAILED")
+            }
+            return ports.contains { $0["port"] as? Int == 5173 }
+        }
+        record["service.listening"] = listening
         record["service.listenMs"] = ms(Date().timeIntervalSince(started))
+        guard listening else { throw AppError("SERVICE_LISTEN_TIMEOUT") }
         let open = host.handle(["operation": "preview-open", "port": 5173])
         guard let url = (open["url"] as? String).flatMap(URL.init(string:)) else {
-            record["service.exited"] = (host.handle(["operation": "service-read", "serviceId": service])["exited"] as? [String: Any]) != nil
-            throw AppError("PREVIEW_" + describe(open))
+            throw AppError("PREVIEW_OPEN_FAILED")
         }
-        var page: String?
-        record["server.ok"] = wait(Double(PreviewLimit.combined) / 1000, 0.25) {
-            page = get(url); return page?.contains("id=\"message\"") == true
+        var closed = false
+        defer { if !closed { _ = host.handle(["operation": "preview-close"]) } }
+        let servedPage = try ready {
+            get(url, limit: deadline.timeIntervalSinceNow)?.contains("id=\"message\"") == true
         }
+        record["server.ok"] = servedPage
+        guard servedPage else { throw AppError("PREVIEW_HTTP_TIMEOUT") }
         let serverReady = ms(Date().timeIntervalSince(started))
         record["serverReadyMs"] = serverReady
-        write(host, .preview, record)
+        write(host, phase, record)
 
         // Vite's client gives the token its WebSocket needs; loading the modules puts them in its graph.
         guard let client = get(url.appendingPathComponent("@vite/client")),
@@ -686,15 +746,15 @@ public enum MeasureProbe {
         record["hmr.maxMs"] = timed.count == runs.count ? timed.last ?? -1 : -1
 
         // Closing the preview clears only the forward; the server keeps running.
-        _ = host.handle(["operation": "preview-close"])
+        closed = host.handle(["operation": "preview-close"])["closed"] as? Bool == true
+        guard closed else { throw AppError("PREVIEW_CLOSE_FAILED") }
         let after = host.handle(["operation": "service-read", "serviceId": service])
-        record["close.serviceRunning"] = after["exited"] is NSNull || (after["exited"] == nil && after["error"] == nil)
+        record["close.serviceRunning"] = after["exited"] is NSNull
         record["bootCount"] = host.bootCount
 
         let linux = record["linuxReadyMs"] as? Int ?? .max
         var missed = misses(record, ["service.start": "STARTED"],
                             ["service.listening": true, "server.ok": true, "hmr.connected": true, "close.serviceRunning": true])
-        if record["unpack.exitCode"] as? Int != 0 { missed.append("unpack.exitCode") }
         if linux > PreviewLimit.linuxReady { missed.append("linuxReadyMs") }
         if serverReady > PreviewLimit.serverReady { missed.append("serverReadyMs") }
         if linux + serverReady > PreviewLimit.combined { missed.append("combinedMs") }
@@ -704,20 +764,22 @@ public enum MeasureProbe {
         if served != runs.count { missed.append("hmr.served") }
         record["combinedMs"] = linux + serverReady
         record["missed"] = missed.sorted()
-        record["passed"] = missed.isEmpty && host.bootCount == 1
+        return missed.isEmpty && host.bootCount == 1
     }
 
     /// The body of a 200 reply from the preview, or nil.
-    private static func get(_ url: URL) -> String? {
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+    private static func get(_ url: URL, limit: TimeInterval = 12) -> String? {
+        guard limit > 0 else { return nil }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: min(limit, 10))
         request.setValue("text/html,*/*", forHTTPHeaderField: "Accept")
         let done = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var body: String?
-        URLSession.shared.dataTask(with: request) { data, response, _ in
+        let task = URLSession.shared.dataTask(with: request) { data, response, _ in
             if (response as? HTTPURLResponse)?.statusCode == 200, let data { body = String(decoding: data, as: UTF8.self) }
             done.signal()
-        }.resume()
-        _ = done.wait(timeout: .now() + 12)
+        }
+        task.resume()
+        guard done.wait(timeout: .now() + min(limit, 12)) == .success else { task.cancel(); return nil }
         return body
     }
 

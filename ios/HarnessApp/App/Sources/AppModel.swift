@@ -89,6 +89,7 @@ final class AppModel: ObservableObject {
     private(set) var host: AppHost?
     private let root: URL
     private let key = KeyBox()
+    var modelKeyConfigured: Bool { key.value != nil }
     private let background = DispatchQueue(label: "app.model", qos: .userInitiated)
     private var timer: Timer?
     private var readyFallback: Task<Void, Never>?

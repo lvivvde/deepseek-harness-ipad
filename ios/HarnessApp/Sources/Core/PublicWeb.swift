@@ -31,14 +31,16 @@ final class PublicWeb {
         return ["addresses": answers]
     }
 
-    func get(_ body: [String: Any]) throws -> [String: Any] {
+    func get(_ body: [String: Any], timing: WebCheck.Timing? = nil) throws -> [String: Any] {
         guard let id = body["id"] as? String, (1...64).contains(id.utf8.count) else { throw AppError("WEB_INVALID_REQUEST") }
-        let hop = try WebHop(body)
+        let hop = try WebHop(body, timing: timing)
         lock.lock()
         guard pending.count < 8, pending[id] == nil else { lock.unlock(); throw AppError("WEB_BUSY") }
         pending[id] = hop
         lock.unlock()
         defer { lock.lock(); pending[id] = nil; lock.unlock() }
+        // Cancellation may have arrived during lookup, before registration.
+        if Task.isCancelled { throw AppError("WEB_ABORTED") }
         return try hop.run()
     }
 
@@ -98,8 +100,10 @@ private final class WebHop: @unchecked Sendable {
     private let peerName: String?
     private let request: Data
     private var response = WebResponse()
+    private let timing: WebCheck.Timing?
 
-    init(_ body: [String: Any]) throws {
+    init(_ body: [String: Any], timing: WebCheck.Timing?) throws {
+        self.timing = timing
         guard let url = body["url"] as? String, url.utf8.count <= 2048,
               let parts = URLComponents(string: url), parts.scheme == "https" || parts.scheme == "http",
               parts.user == nil, parts.password == nil, let host = parts.host, !host.isEmpty,
@@ -138,10 +142,21 @@ private final class WebHop: @unchecked Sendable {
         done.signal()
     }
 
-    private func connect() {
+    private func connect(after lastFailure: NWError? = nil) {
         guard result == nil else { return }
         connection?.cancel()
-        guard let host = endpoints.popFirst() else { finish(.failure(AppError("WEB_CONNECT_FAILED"))); return }
+        guard let host = endpoints.popFirst() else {
+            let code: String
+            switch lastFailure {
+            case .tls: code = "WEB_TLS_FAILED"
+            case .dns: code = "WEB_DNS_FAILED"
+            case .posix(.ETIMEDOUT): code = "WEB_FETCH_TIMEOUT"
+            case .posix(.ENETDOWN), .posix(.ENETUNREACH), .posix(.EHOSTUNREACH): code = "WEB_NETWORK_UNAVAILABLE"
+            default: code = "WEB_CONNECT_FAILED"
+            }
+            finish(.failure(AppError(code)))
+            return
+        }
         var tls: NWProtocolTLS.Options?
         if let peerName {
             let options = NWProtocolTLS.Options()
@@ -155,13 +170,14 @@ private final class WebHop: @unchecked Sendable {
             guard let self, let socket, self.connection === socket, !self.sent else { return }
             switch state {
             case .ready:
+                self.timing?.connected()
                 self.sent = true
                 socket.stateUpdateHandler = nil
                 socket.send(content: self.request, completion: .contentProcessed { error in
                     if error != nil { self.finish(.failure(AppError("WEB_SEND_FAILED"))) }
                     else { self.receive() }
                 })
-            case .failed, .waiting: self.connect()
+            case .failed(let error), .waiting(let error): self.connect(after: error)
             default: break
             }
         }
@@ -178,6 +194,7 @@ private final class WebHop: @unchecked Sendable {
     private func receive() {
         connection?.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
             guard self.result == nil else { return }
+            if let data, !data.isEmpty { self.timing?.received() }
             do {
                 if let value = try self.response.append(data ?? Data(), eof: complete) { self.finish(.success(value)) }
                 else if error != nil { self.finish(.failure(AppError("WEB_READ_FAILED"))) }

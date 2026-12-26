@@ -484,6 +484,31 @@ test('WebFetch in an iPad conversation can read the public project revision with
   assert.equal(result.truncated, false);
 });
 
+test('WebFetch explains DNS, TLS and timeout failures without retrying or suggesting model keys', {skip: webSkip}, async () => {
+  for (const [code, hint] of [['WEB_DNS_FAILED', '域名'], ['WEB_TLS_FAILED', 'TLS'], ['WEB_FETCH_TIMEOUT', '超时']]) {
+    const calls = [];
+    const provider = webProvider(body => {
+      calls.push(body.operation);
+      if (body.operation === 'web-lookup' && code !== 'WEB_DNS_FAILED') return {addresses: [{address: '93.184.216.34', family: 4}]};
+      return {error: code};
+    });
+    await assert.rejects(provider.fetch({url: 'https://example.org/'}), error =>
+      error.message.includes(code) && error.message.includes(hint) && !/密钥|93\.184|example\.org/.test(error.message));
+    assert.deepEqual(calls, code === 'WEB_DNS_FAILED' ? ['web-lookup'] : ['web-lookup', 'web-get']);
+  }
+});
+
+test('WebFetch explains mixed DNS answers before connecting and preserves the provider refusal', {skip: webSkip}, async () => {
+  const calls = [];
+  const provider = webProvider(body => {
+    calls.push(body.operation);
+    return {addresses: [{address: '93.184.216.34', family: 4}, {address: '192.168.1.5', family: 4}]};
+  });
+  await assert.rejects(provider.fetch({url: 'https://example.org/'}), error =>
+    error.code === 'WEB_BLOCKED_URL' && error.message.includes('公网地址') && !/192\.168|example\.org/.test(error.message));
+  assert.deepEqual(calls, ['web-lookup']);
+});
+
 test('WebFetch checks every address again on a same-origin redirect', {skip: webSkip}, async () => {
   const url = 'https://example.com/';
   const addresses = [{address: '93.184.216.34', family: 4}];

@@ -24,6 +24,7 @@ public final class AppHost: @unchecked Sendable {
     private let gitScripts: [(name: String, source: String)]
     private let model: ModelGateway?
     private let web = PublicWeb()
+
     /// Where the official Models page's key goes: sets it (empty clears) and answers whether one is held.
     /// Without it the operations report no key.
     private let modelKey: ((String?) -> Bool)?
@@ -60,6 +61,16 @@ public final class AppHost: @unchecked Sendable {
         }, diagnostics: { [weak self] in self?.save($0) })
         execution = LinuxExecution(plugin: plugin, rpc: machine.rpc)
         machine.onExit = { [weak self] in self?.vmExited($0) }
+    }
+
+    /// Explicitly requested by the user. Never runs at startup or uses a model key.
+    public func checkPublicWeb() async -> WebCheck {
+        let id = UUID().uuidString
+        return await withTaskCancellationHandler {
+            web.check(id: id)
+        } onCancel: {
+            _ = self.web.cancel(["id": id])
+        }
     }
 
     public func handle(_ body: [String: Any]) -> [String: Any] {

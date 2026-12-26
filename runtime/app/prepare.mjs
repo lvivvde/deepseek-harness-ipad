@@ -38,7 +38,7 @@ function replaceOnce(text, before, after, what) {
 // answer-set validation (including NAT64), redirect policy and body decoder intact.
 export function patchWebFetchProvider(source) {
   return replaceOnce(source, '\tresolve: resolvePublicAddresses,\n\trequest: requestPinned,',
-    '\tresolve: (host, signal) => resolvePublicAddresses(host, signal, globalThis.candidateWebLookup),\n' +
+    '\tresolve: (host, signal) => resolvePublicAddresses(host, signal, globalThis.candidateWebLookup).catch(globalThis.candidateWebFailure),\n' +
     '\trequest: (...args) => globalThis.candidateWebGet(...args),', 'WebFetch transport');
 }
 

@@ -433,6 +433,19 @@ final class AcceptanceUITests: XCTestCase {
         print("HARNESS_SAFE:filesCreated=true,saved=true,reopened=true")
     }
 
+    func testNetworkStatusSeparatesTheModelWebAndLinuxWithoutStartingACheck() throws {
+        let app = try isolated()
+        app.buttons["native.status"].firstMatch.tap()
+        let entry = app.buttons["native.network"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        enabled(entry)
+        entry.tap()
+        XCTAssertTrue(app.staticTexts["本次运行未配置密钥"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["尚未检查网页连接"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["network.check"].firstMatch.isEnabled)
+        XCTAssertTrue(app.staticTexts["Git 拉取"].firstMatch.exists)
+    }
+
     /// Keep this test in the app's private directory. Provider pickers are checked separately.
     func testProjectBackup() throws {
         let app = try isolated()

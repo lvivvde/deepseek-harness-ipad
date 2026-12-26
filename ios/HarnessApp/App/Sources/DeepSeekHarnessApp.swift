@@ -115,6 +115,15 @@ struct StatusSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    NavigationLink {
+                        NetworkStatus(model: model)
+                    } label: {
+                        Label("网络检查", systemImage: "network")
+                    }
+                    .accessibilityIdentifier("native.network")
+                    .disabled(model.host == nil)
+                }
                 Section("会话") {
                     LabeledContent("状态") {
                         Text(sessionStatus).foregroundStyle(model.sessionPhase == "BLOCKED" || model.sessionPhase == "UNSAVED" ? .orange : .secondary)

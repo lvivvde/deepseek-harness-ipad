@@ -75,7 +75,7 @@ public struct ProjectDocuments: Sendable {
     public func fileDrafts() -> [FileDraft] {
         let drafts = tools.gateway.withStore { $0.draftList }
         return drafts.reversed().compactMap { draft in
-            guard draft.status.isViewable else { return nil }
+            guard draft.status.isConflictOrRecovered else { return nil }
             return FileDraft(id: draft.id, status: draft.status, source: draft.path, project: id)
         }
     }

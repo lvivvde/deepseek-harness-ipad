@@ -343,7 +343,7 @@ struct CapabilitySection: View {
                     .accessibilityIdentifier("project.missingDrafts")
             }
             if project.viewableDrafts > 0 {
-                Text("\(project.viewableDrafts) 份文件草稿可查看").font(.caption)
+                Text("冲突或中断后恢复的文件草稿共 \(project.viewableDrafts) 份").font(.caption)
             }
             if project.pendingOrAppliedDrafts > 0 {
                 Text("\(project.pendingOrAppliedDrafts) 份文件草稿等待写入或已写入").font(.caption)

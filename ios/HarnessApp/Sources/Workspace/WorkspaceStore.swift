@@ -23,8 +23,8 @@ public struct Draft: Codable, Equatable {
         /// The record exists but its bytes are gone (external damage); reported, never invented.
         case missing = "MISSING"
 
-        package var isViewable: Bool { self == .conflict || self == .recovered }
-        var canArchive: Bool { isViewable || self == .applied }
+        package var isConflictOrRecovered: Bool { self == .conflict || self == .recovered }
+        var canArchive: Bool { isConflictOrRecovered || self == .applied }
     }
     public let id: String
     public let path: RelativePath
@@ -39,7 +39,7 @@ package struct DraftCounts {
     package private(set) var missing = 0
 
     mutating func adjust(_ status: Draft.Status, by delta: Int = 1) {
-        if status.isViewable { viewable += delta }
+        if status.isConflictOrRecovered { viewable += delta }
         if status == .missing { missing += delta }
     }
 }
@@ -302,7 +302,7 @@ public final class WorkspaceStore {
     package func draftCopy(_ id: String) throws -> Data {
         guard id.utf8.count == 32, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
               let draft = state.drafts.first(where: { $0.id == id }),
-              draft.status.isViewable, let data = try verifiedDraftData(draft) else {
+              draft.status.isConflictOrRecovered, let data = try verifiedDraftData(draft) else {
             throw WorkspaceError.pathRefused("DRAFT_UNAVAILABLE")
         }
         return data

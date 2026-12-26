@@ -124,6 +124,21 @@ struct StatusSheet: View {
                     .accessibilityIdentifier("native.network")
                     .disabled(model.host == nil)
                 }
+                if !model.openingProjects.isEmpty || !model.failedProjects.isEmpty {
+                    Section("工作区恢复") {
+                        ForEach(model.projects.filter { !$0.open }) { project in
+                            if model.failedProjects.contains(project.id) {
+                                Button { model.retryWorkspace(project.id) } label: {
+                                    Label("重试打开「\(project.name)」", systemImage: "arrow.clockwise")
+                                }
+                                .accessibilityIdentifier("project.retry")
+                            } else if model.openingProjects.contains(project.id) {
+                                Label("正在打开「\(project.name)」", systemImage: "clock")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
                 Section("会话") {
                     LabeledContent("状态") {
                         Text(sessionStatus).foregroundStyle(model.sessionPhase == "BLOCKED" || model.sessionPhase == "UNSAVED" ? .orange : .secondary)
@@ -202,7 +217,10 @@ struct StatusSheet: View {
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 560)
         #endif
-        .onAppear { model.refresh() }
+        .onAppear {
+            model.resumeProjectOpening()
+            model.refresh()
+        }
     }
 
     private var sessionStatus: String {

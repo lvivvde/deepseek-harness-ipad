@@ -55,6 +55,8 @@ final class AppModel: ObservableObject {
     static let bundleIdentifier = "org.lvivvde.harness.candidate"
 
     @Published private(set) var projects: [ProjectRow] = []
+    @Published private(set) var openingProjects: Set<String> = []
+    @Published private(set) var failedProjects: Set<String> = []
     @Published private(set) var linux = "…"
     @Published private(set) var boundProject: String?
     var boundPhase: String? { projects.first { $0.id == boundProject }?.phase }
@@ -62,7 +64,7 @@ final class AppModel: ObservableObject {
     // and unresolved writers require attention in either platform's status button.
     var needsAttention: Bool {
         sessionPhase == "BLOCKED" || (sessionPhase == "UNSAVED" && sessionFailure != nil)
-            || boundPhase == "FAILED" || projects.contains { $0.writerUnknown }
+            || boundPhase == "FAILED" || projects.contains { $0.writerUnknown } || !failedProjects.isEmpty
     }
     @Published private(set) var preferredProject: String?
     @Published private(set) var savingPreference = false
@@ -91,6 +93,9 @@ final class AppModel: ObservableObject {
     private let key = KeyBox()
     var modelKeyConfigured: Bool { key.value != nil }
     private let background = DispatchQueue(label: "app.model", qos: .userInitiated)
+    private let recoveryQueue = DispatchQueue(label: "app.projects", qos: .utility)
+    private var waitingForEditor: [String] = []
+    private var requestedAllProjects = false
     private var timer: Timer?
     private var readyFallback: Task<Void, Never>?
     private let startup = LaunchMetrics()
@@ -152,10 +157,10 @@ final class AppModel: ObservableObject {
             return
         }
         let opening = Task.detached(priority: .userInitiated) {
-            try host.openWorkspaces(only: environment["HARNESS_CANDIDATE_OPEN"])
+            try host.openInitialWorkspace(only: environment["HARNESS_CANDIDATE_OPEN"])
         }
-        // WebKit can load the page and decompress the VFS while Swift opens the native workspaces.
-        // All native bridge requests (especially restore) wait for the same opening task.
+        // Restore waits for the initial workspace. The host can also open a
+        // pending project's files on demand before the background walk reaches it.
         let page = WebHost(host: host, webRoot: Bundle.main.resourceURL!.appendingPathComponent("Web"),
                            logs: root.appendingPathComponent("logs"), opening: opening)
         web = page
@@ -174,11 +179,22 @@ final class AppModel: ObservableObject {
         page.start { [weak self] in self?.webFailure = $0 }
         Task {
             do {
-                try await opening.value
+                let remaining = try await opening.value
                 startup.mark(.projects)
                 preferredProject = host.registry.preferredLinux
+                openingProjects = Set(remaining)
                 workspacesReady = true
                 refresh()
+                if remaining.isEmpty || requestedAllProjects || webFailure != nil {
+                    openRemaining(remaining[...])
+                } else {
+                    waitingForEditor = remaining
+                    // A plugin or settings tab may never mount an editor.
+                    // Bound the pause even if WebKit fails during launch.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak model = self] in
+                        model?.resumeProjectOpening()
+                    }
+                }
                 timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak model = self] _ in
                     MainActor.assumeIsolated { model?.refresh() }
                 }
@@ -207,6 +223,7 @@ final class AppModel: ObservableObject {
             startup.mark(.workbench)
             webFailure = nil
             workbenchReady = true
+            resumeProjectOpening()
         case "webcontent-terminated":
             readyFallback?.cancel()
             webFailure = nil
@@ -215,6 +232,7 @@ final class AppModel: ObservableObject {
             readyFallback?.cancel()
             webFailure = event
             workbenchReady = false
+            resumeProjectOpening()
         default: break
         }
     }
@@ -259,15 +277,56 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func openWorkspace(_ id: String, completion: @escaping @MainActor (Result<String, AppError>) -> Void) {
+    /// Prioritize the selected project and first editable frame. Entering
+    /// Files or Status requests the other stores immediately.
+    func resumeProjectOpening() {
+        requestedAllProjects = true
+        guard !waitingForEditor.isEmpty else { return }
+        let ids = waitingForEditor
+        waitingForEditor = []
+        openRemaining(ids[...])
+    }
+
+    private func openRemaining(_ ids: ArraySlice<String>) {
+        guard let id = ids.first else {
+            if failedProjects.isEmpty { startup.mark(.allProjects) }
+            return
+        }
+        openWorkspace(id, on: recoveryQueue) { [weak self] result in
+            guard let self else { return }
+            finishedOpening(id, result)
+            openRemaining(ids.dropFirst())
+        }
+    }
+
+    private func finishedOpening(_ id: String, _ result: Result<String, AppError>) {
+        openingProjects.remove(id)
+        if case .failure = result, !projects.contains(where: { $0.id == id && $0.open }) {
+            failedProjects.insert(id)
+        }
+    }
+
+    func retryWorkspace(_ id: String) {
+        guard failedProjects.remove(id) != nil else { return }
+        openingProjects.insert(id)
+        openWorkspace(id) { [weak self] result in self?.finishedOpening(id, result) }
+    }
+
+    func openWorkspace(_ id: String, on queue: DispatchQueue? = nil,
+                       completion: @escaping @MainActor (Result<String, AppError>) -> Void) {
         guard workspacesReady else { return completion(.failure(AppError("PROJECT_NOT_OPEN"))) }
-        call(["operation": "project-open", "id": id], reportFailure: false) { reply in
+        call(["operation": "project-open", "id": id], reportFailure: false, on: queue) { reply in
             guard let project = reply["project"] as? [String: Any], let row = ProjectRow(project), row.open else {
                 return completion(.failure(AppError(reply["error"] as? String ?? "PROJECT_NOT_OPEN")))
             }
-            self.projects = self.projects.filter { $0.id != id } + [row]
+            self.failedProjects.remove(id)
+            if let index = self.projects.firstIndex(where: { $0.id == id }) {
+                self.projects[index] = row
+            } else {
+                self.projects.append(row)
+            }
             self.web?.projectOpened(project)
-            self.refresh()
+            if queue == nil { self.refresh() }
             completion(.success(id))
         }
     }
@@ -348,10 +407,11 @@ final class AppModel: ObservableObject {
         if self[keyPath: path] != value { self[keyPath: path] = value }
     }
 
-    private func call(_ body: [String: Any], reportFailure: Bool = true, _ done: @escaping @MainActor ([String: Any]) -> Void) {
+    private func call(_ body: [String: Any], reportFailure: Bool = true, on queue: DispatchQueue? = nil,
+                      _ done: @escaping @MainActor ([String: Any]) -> Void) {
         guard let host else { return }
         nonisolated(unsafe) let request = body
-        background.async {
+        (queue ?? background).async {
             nonisolated(unsafe) let reply = host.handle(request)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {

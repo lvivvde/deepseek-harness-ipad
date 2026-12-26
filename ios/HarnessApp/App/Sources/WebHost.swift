@@ -22,7 +22,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
     private var dockedKeyboard = false
     #endif
     private let logs: URL
-    private let opening: Task<Void, Error>
+    private let opening: Task<[String], Error>
     /// The latest Worker event name, for the status line.
     var onEvent: ((String) -> Void)?
     /// Native calls can block (a Linux command, a model read); they never run on the main thread.
@@ -33,7 +33,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
     private var origin: URL?
     private static let logLimit = 8 << 20
 
-    init(host: AppHost, webRoot: URL, logs: URL, opening: Task<Void, Error>) {
+    init(host: AppHost, webRoot: URL, logs: URL, opening: Task<[String], Error>) {
         self.opening = opening
         self.host = host; assets = AssetServer(root: webRoot); self.logs = logs
         let config = WKWebViewConfiguration()
@@ -184,7 +184,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
             replyHandler(nil, "REQUEST_REFUSED"); return
         }
         Task { @MainActor in
-            do { try await opening.value }
+            do { _ = try await opening.value }
             catch { replyHandler(nil, "WORKSPACE_OPEN_FAILED"); return }
             handle(body, replyHandler: replyHandler)
         }

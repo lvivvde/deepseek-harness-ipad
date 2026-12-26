@@ -36,6 +36,7 @@ struct WorkspaceBrowser: View {
                 }
             }
             .navigationTitle("工作区文件")
+            .onAppear { model.resumeProjectOpening() }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -50,12 +51,18 @@ struct WorkspaceBrowser: View {
                 }
                 ToolbarItem(placement: .principal) {
                     Menu {
-                        ForEach(projects) { project in
-                            Button {
-                                selected = project.id
-                            } label: {
-                                if current?.id == project.id { Label(project.name, systemImage: "checkmark") }
-                                else { Text(project.name) }
+                        ForEach(model.projects) { project in
+                            if project.open {
+                                Button {
+                                    selected = project.id
+                                } label: {
+                                    if current?.id == project.id { Label(project.name, systemImage: "checkmark") }
+                                    else { Text(project.name) }
+                                }
+                            } else if model.openingProjects.contains(project.id) {
+                                Label("正在打开「\(project.name)」", systemImage: "clock")
+                            } else if model.failedProjects.contains(project.id) {
+                                Button("重试打开「\(project.name)」") { model.retryWorkspace(project.id) }
                             }
                         }
                         Divider()

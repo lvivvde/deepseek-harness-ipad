@@ -184,6 +184,52 @@ final class AppHostTests: XCTestCase {
         XCTAssertNil(try ProjectRegistry(root: root).preferredLinux)
     }
 
+    func testLaunchOpensThePreferredProjectFirstAndKeepsOtherProjectsDiscoverable() throws {
+        let app = try host()
+        defer { app.shutdown() }
+        let alpha = try app.registry.create(name: "Alpha", pluginEnabled: true)
+        let beta = try app.registry.create(name: "Beta", pluginEnabled: true)
+        let gamma = try app.registry.create(name: "Gamma", pluginEnabled: false)
+        try app.registry.preferLinux(beta.id)
+        let remaining = try app.openInitialWorkspace()
+        XCTAssertEqual(remaining, [alpha.id, gamma.id])
+        let rows = try XCTUnwrap(app.handle(["operation": "projects"])["projects"] as? [[String: Any]])
+        XCTAssertEqual(rows.compactMap { $0["name"] as? String }, ["Alpha", "Beta", "Gamma"])
+        XCTAssertEqual(rows.compactMap { $0["open"] as? Bool }, [false, true, false])
+        XCTAssertEqual(app.handle(["operation": "status"])["boundProject"] as? String, beta.id)
+        let active = try app.documents(for: beta.id)
+        _ = try active.create("notes.md", text: "selected")
+        for id in remaining {
+            let reply = app.handle(["operation": "project-open", "id": id])
+            XCTAssertEqual((reply["project"] as? [String: Any])?["open"] as? Bool, true)
+        }
+        XCTAssertEqual(try active.read("notes.md").text, "selected")
+        XCTAssertTrue(try app.documents(for: alpha.id).list().isEmpty)
+        XCTAssertTrue(try app.documents(for: gamma.id).list().isEmpty)
+        XCTAssertEqual(app.handle(["operation": "status"])["boundProject"] as? String, beta.id)
+    }
+
+    func testRestoredWorkerCanReadAPendingProjectWithoutOpeningAnExcludedOne() throws {
+        let app = try host()
+        defer { app.shutdown() }
+        let first = try app.registry.create(name: "First", pluginEnabled: false)
+        let second = try app.registry.create(name: "Second", pluginEnabled: false)
+        let third = try app.registry.create(name: "Second copy", pluginEnabled: false)
+        let bytes = Data("restored session".utf8)
+        try bytes.write(to: URL(fileURLWithPath: app.registry.workspace(second) + "/note"))
+        let request: [String: Any] = ["operation": "path", "method": "readFile", "args": ["path": second.mount + "/note"]]
+        XCTAssertEqual(try app.openInitialWorkspace(only: first.name), [])
+        XCTAssertNil(app.handle(request)["value"])
+        XCTAssertEqual(try app.openInitialWorkspace(), [second.id, third.id])
+        XCTAssertEqual(app.handle(request)["value"] as? String, bytes.base64EncodedString())
+        XCTAssertEqual(try app.documents(for: second.id).read("note").text, "restored session")
+        XCTAssertThrowsError(try app.documents(for: third.id))
+        let later = try app.registry.create(name: "Later", pluginEnabled: false)
+        XCTAssertNil(app.handle(["operation": "fs", "method": "list", "args": ["path": later.mount]])["value"])
+        XCTAssertThrowsError(try app.documents(for: later.id))
+        XCTAssertEqual(machine.boots, 0)
+    }
+
     func testLaunchOpensNativeProjectsOnceWithoutWaitingForLinuxOrCompilingGit() throws {
         let host = try AppHost(registry: ProjectRegistry(root: root), machine: machine, availability: .available,
                                gitScripts: [("broken.js", "not () valid javascript")], pollInterval: 0.01)

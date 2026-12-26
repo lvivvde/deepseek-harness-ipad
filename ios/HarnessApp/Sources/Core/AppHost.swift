@@ -34,12 +34,13 @@ public final class AppHost: @unchecked Sendable {
     private var execution: LinuxExecution!
 
     private struct Open { let project: AppProject; let gateway: ProjectGateway; let tools: ProjectTools }
-    /// Guards `open`, `stopping` and `diagnostic`. Never held while a
+    /// Guards the project maps, stopping and diagnostic. Never held while a
     /// gateway, the plugin or the guest is called.
     private let lock = NSLock()
     /// Only one opener constructs a project's durable store; a second recovery must not journal
     /// against a store that another opener has already made live.
-    private let openingLock = NSLock()
+    private var openingLocks: [String: NSLock] = [:]
+    private var pending: [String: AppProject] = [:]
     private var open: [String: Open] = [:]
     /// The launcher stopped the VM itself; its exit must not replace the preparation failure's cause.
     private var stopping = false
@@ -151,21 +152,32 @@ public final class AppHost: @unchecked Sendable {
 
     // MARK: Projects
 
-    /// Open the native stores in registry order before the Worker restores its session. Linux
-    /// preparation remains asynchronous. Verification launches can select just one project.
-    public func openWorkspaces(only name: String? = nil) throws {
-        var existing = registry.projects
-        if name == nil, let preferred = registry.preferredLinux,
-           let index = existing.firstIndex(where: { $0.id == preferred }) {
-            let selected = existing.remove(at: index)
-            existing.insert(selected, at: 0)
-        }
-        if existing.isEmpty {
+    /// Open the project that will own Linux first. The page and native files
+    /// can use it immediately, while the caller opens the remaining IDs.
+    public func openInitialWorkspace(only name: String? = nil) throws -> [String] {
+        lock.lock(); pending.removeAll(); lock.unlock()
+        let projects = registry.projects
+        if projects.isEmpty {
             _ = try openProject(registry.create(name: "默认工作区", pluginEnabled: true))
-            return
+            return []
         }
-        for project in existing where name == nil || project.name == name {
-            _ = try openProject(project)
+        if let name {
+            if let project = projects.first(where: { $0.name == name }) { _ = try openProject(project) }
+            return []
+        }
+        let preferred = registry.preferredLinux
+        let first = projects.first { $0.id == preferred } ?? projects.first(where: \.pluginEnabled) ?? projects[0]
+        _ = try openProject(first)
+        lock.lock(); defer { lock.unlock() }
+        let remaining = projects.filter { open[$0.id] == nil }
+        for project in remaining { pending[project.id] = project }
+        return remaining.map(\.id)
+    }
+
+    /// Synchronous entry point for callers that need the entire registry ready.
+    public func openWorkspaces(only name: String? = nil) throws {
+        for id in try openInitialWorkspace(only: name) {
+            if let project = registry.project(id) { _ = try openProject(project) }
         }
     }
 
@@ -185,9 +197,16 @@ public final class AppHost: @unchecked Sendable {
 
     /// Opening never waits for Linux: a plugin project starts its preparation in the background.
     private func openProject(_ project: AppProject) throws -> AppProject {
-        openingLock.lock()
+        lock.lock()
+        let openingLock = openingLocks[project.id] ?? NSLock()
+        openingLocks[project.id] = openingLock
+        lock.unlock()
         do {
-            defer { openingLock.unlock() }
+            openingLock.lock()
+            defer {
+                lock.lock(); pending[project.id] = nil; lock.unlock()
+                openingLock.unlock()
+            }
             if opened(project.id) == nil {
                 let store = try WorkspaceStore(workspace: registry.workspace(project), state: registry.state(project))
                 let gateway = ProjectGateway(project: project.id, store: store, plugin: plugin, rpc: machine.rpc, execution: execution)
@@ -273,9 +292,19 @@ public final class AppHost: @unchecked Sendable {
 
     // MARK: Native tools
 
+    /// A restored conversation can request its own files before the background
+    /// walk reaches them. Only the launch list is eligible for a demand open.
+    private func openIfPending(_ path: String) throws {
+        lock.lock()
+        let project = pending.values.first { path == $0.mount || path.hasPrefix($0.mount + "/") }
+        lock.unlock()
+        if let project { _ = try openProject(project) }
+    }
+
     /// The open project whose mount holds `path`. The shared scratch and the directories above the
     /// mounts are served by any open project's path space.
     private func tools(at path: String, missing: String) throws -> ProjectTools {
+        try openIfPending(path)
         lock.lock(); defer { lock.unlock() }
         if let match = open.values.first(where: { path == $0.project.mount || path.hasPrefix($0.project.mount + "/") }) { return match.tools }
         guard !path.hasPrefix("/dsh/workspace/"), let any = open.values.min(by: { $0.project.name < $1.project.name }) else {
@@ -318,9 +347,7 @@ public final class AppHost: @unchecked Sendable {
         case "git": task = .git(command)
         default: throw AppError("COMMAND_REFUSED")
         }
-        lock.lock()
-        guard let (target, guestCwd) = locate(cwd) else { lock.unlock(); return ["status": "REFUSED", "reason": "CWD_REFUSED"] }
-        lock.unlock()
+        guard let (target, guestCwd) = try locate(cwd) else { return ["status": "REFUSED", "reason": "CWD_REFUSED"] }
         switch target.gateway.execute(id, task: task, argv: ["/bin/sh", "-c", command], timeoutMs: timeout, cwd: guestCwd) {
         case .completed(let result, _), .joined(let result): return Self.result(result).merging(["status": "COMPLETED"]) { $1 }
         case .refused(let code): return ["status": "REFUSED", "reason": code]
@@ -338,9 +365,7 @@ public final class AppHost: @unchecked Sendable {
               id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }),
               let cwd = body["cwd"] as? String, let argv = body["argv"] as? [String], !argv.isEmpty,
               let cols = body["cols"] as? Int, let rows = body["rows"] as? Int else { throw AppError("TERMINAL_REFUSED") }
-        lock.lock()
-        guard let (target, guestCwd) = locate(cwd) else { lock.unlock(); throw AppError("CWD_REFUSED") }
-        lock.unlock()
+        guard let (target, guestCwd) = try locate(cwd) else { throw AppError("CWD_REFUSED") }
         do {
             return ["pid": try target.gateway.openTerminal(id, argv: argv, cwd: guestCwd, cols: cols, rows: rows,
                                                            env: body["env"] as? [String: String] ?? [:],
@@ -409,8 +434,7 @@ public final class AppHost: @unchecked Sendable {
         let id = try serviceId(body)
         guard let command = body["command"] as? String, !command.isEmpty, command.utf8.count <= 16 * 1024,
               let cwd = body["cwd"] as? String else { throw AppError("SERVICE_REFUSED") }
-        lock.lock(); let located = locate(cwd); lock.unlock()
-        guard let (target, guestCwd) = located else { throw AppError("CWD_REFUSED") }
+        guard let (target, guestCwd) = try locate(cwd) else { throw AppError("CWD_REFUSED") }
         try requireReady(target.project.id)
         return try guest("/service/start", ["id": id, "projectId": target.project.id, "argv": ["/bin/sh", "-c", command], "cwd": guestCwd])
     }
@@ -453,8 +477,10 @@ public final class AppHost: @unchecked Sendable {
         } catch { throw AppError("GUEST_UNREACHABLE") }
     }
 
-    /// Caller holds `lock`. Maps a Worker path inside an open project to the guest's `/workspace`.
-    private func locate(_ cwd: String) -> (Open, String)? {
+    /// Maps a Worker path inside an open project to the guest's `/workspace`.
+    private func locate(_ cwd: String) throws -> (Open, String)? {
+        try openIfPending(cwd)
+        lock.lock(); defer { lock.unlock() }
         for candidate in open.values {
             let mount = candidate.project.mount
             if cwd == mount { return (candidate, "/workspace") }

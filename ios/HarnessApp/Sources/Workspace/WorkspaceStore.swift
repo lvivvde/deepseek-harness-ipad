@@ -330,10 +330,6 @@ public final class WorkspaceStore {
     // MARK: Recovery
 
     private func recover() throws {
-        if state.versions.isEmpty && state.generation == 0 && journal.lastSequence == 0 {
-            let scanned = try files.scan()
-            try record(.baseline(versions: scanned.keys.sorted().map { PathVersion(path: $0, fingerprint: scanned[$0]) }))
-        }
         if let lease = state.lease, lease.state == .active { try record(.leaseUnknown(fence: lease.fence)) }
         recovery.writerUnknown = state.lease
         for call in state.tools where call.outcome == nil {
@@ -344,7 +340,15 @@ public final class WorkspaceStore {
         try reconcileDrafts()
         let reusableScan = try sweepTemporaries()
         if state.lease == nil {
-            recovery.externalChanges = try reconcileWorkspace(origin: "recovered", disk: reusableScan ?? files.scan())
+            let disk = try reusableScan ?? files.scan()
+            if state.versions.isEmpty && state.generation == 0 && journal.lastSequence == 0 {
+                // A first open (including an imported project) has no prior
+                // versions. Use the post-quarantine inventory as its baseline.
+                let paths = disk.keys.sorted().map { PathVersion(path: $0, fingerprint: disk[$0]) }
+                try record(.baseline(versions: paths))
+            } else {
+                recovery.externalChanges = try reconcileWorkspace(origin: "recovered", disk: disk)
+            }
             recovery.rebasedDrafts = try rebaseHeldDrafts()
         }
     }

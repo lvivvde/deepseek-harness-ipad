@@ -47,6 +47,11 @@ struct ProjectRow: Identifiable, Equatable {
     }
 }
 
+struct WorkspaceLaunch: Sendable {
+    let remaining: [String]
+    let failed: Set<String>
+}
+
 /// Wires the App: projects under Application Support, one QEMU machine, the model gateway and
 /// the official page. Linux binds to the first plugin-enabled project the user opens.
 @MainActor
@@ -157,7 +162,9 @@ final class AppModel: ObservableObject {
             return
         }
         let opening = Task.detached(priority: .userInitiated) {
-            try host.openInitialWorkspace(only: environment["HARNESS_CANDIDATE_OPEN"])
+            var failed = Set<String>()
+            let ids = try host.openInitialWorkspace(only: environment["HARNESS_CANDIDATE_OPEN"]) { failed.insert($0) }
+            return WorkspaceLaunch(remaining: ids, failed: failed)
         }
         // Restore waits for the initial workspace. The host can also open a
         // pending project's files on demand before the background walk reaches it.
@@ -180,8 +187,10 @@ final class AppModel: ObservableObject {
         Task.detached(priority: .background) { host.registry.discardInterruptedBackups() }
         Task {
             do {
-                let remaining = try await opening.value
-                startup.mark(.projects)
+                let launch = try await opening.value
+                let remaining = launch.remaining
+                failedProjects = launch.failed
+                if launch.failed.isEmpty { startup.mark(.projects) }
                 preferredProject = host.registry.preferredLinux
                 openingProjects = Set(remaining)
                 workspacesReady = true
@@ -321,6 +330,7 @@ final class AppModel: ObservableObject {
                 return completion(.failure(AppError(reply["error"] as? String ?? "PROJECT_NOT_OPEN")))
             }
             self.failedProjects.remove(id)
+            self.startup.mark(.projects)
             if let index = self.projects.firstIndex(where: { $0.id == id }) {
                 self.projects[index] = row
             } else {
@@ -391,7 +401,11 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             refreshing = false
             let rows = (reply["projects"] as? [[String: Any]] ?? []).compactMap(ProjectRow.init)
-            if rows != projects { projects = rows }
+            if rows != projects {
+                projects = rows
+                if rows.contains(where: \.open) { startup.mark(.projects) }
+                if !failedProjects.isEmpty { failedProjects.subtract(rows.filter(\.open).map(\.id)) }
+            }
             let session = reply["session"] as? [String: Any]
             update(\.sessionPhase, session?["phase"] as? String ?? "NOT_STARTED")
             update(\.sessionDiagnosis, session?["diagnosis"] as? String)

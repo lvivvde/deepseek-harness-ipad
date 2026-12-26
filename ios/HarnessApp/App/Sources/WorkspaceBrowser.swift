@@ -10,7 +10,7 @@ struct WorkspaceBrowser: View {
     @State private var selected: String?
     @State private var folders: [ProjectDocuments.Entry] = []
     @State private var creatingProject = false
-    @State private var backupProject: ProjectRow?
+    @State private var showingBackups = false
     @State private var name = ""
     @State private var problem: String?
 
@@ -29,6 +29,9 @@ struct WorkspaceBrowser: View {
                             DirectoryView(files: files, directory: folder.path)
                                 .navigationTitle(folder.name)
                         }
+                } else if model.workspacesReady && model.openingProjects.isEmpty {
+                    Text("暂无打开的工作区。可在上方菜单中重试，或点备份按钮恢复为新工作区。")
+                        .foregroundStyle(.secondary).padding()
                 } else if let failure = model.failure {
                     Text(fileMessage(failure)).foregroundStyle(.secondary)
                 } else {
@@ -43,11 +46,11 @@ struct WorkspaceBrowser: View {
                     Button("完成") { dismiss() }.accessibilityIdentifier("files.close")
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button { backupProject = current } label: {
+                    Button { showingBackups = true } label: {
                         Label("工作区备份", systemImage: "externaldrive.badge.timemachine")
                     }
                     .accessibilityIdentifier("files.backups")
-                    .disabled(current == nil || !model.workspacesReady)
+                    .disabled(!model.workspacesReady)
                 }
                 ToolbarItem(placement: .principal) {
                     Menu {
@@ -59,10 +62,8 @@ struct WorkspaceBrowser: View {
                                     if current?.id == project.id { Label(project.name, systemImage: "checkmark") }
                                     else { Text(project.name) }
                                 }
-                            } else if model.openingProjects.contains(project.id) {
-                                Label("正在打开「\(project.name)」", systemImage: "clock")
-                            } else if model.failedProjects.contains(project.id) {
-                                Button("重试打开「\(project.name)」") { model.retryWorkspace(project.id) }
+                            } else {
+                                WorkspaceRecoveryAction(model: model, project: project)
                             }
                         }
                         Divider()
@@ -81,12 +82,12 @@ struct WorkspaceBrowser: View {
                     .accessibilityIdentifier("files.project")
                 }
             }
-            .sheet(item: $backupProject) { project in
+            .sheet(isPresented: $showingBackups) {
                 if let host = model.host {
-                    ProjectBackupPanel(model: model, host: host, project: project) { id in
+                    ProjectBackupPanel(model: model, host: host, project: current) { id in
                         folders = []
                         selected = id
-                        backupProject = nil
+                        showingBackups = false
                     }
                 }
             }

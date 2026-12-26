@@ -154,22 +154,34 @@ public final class AppHost: @unchecked Sendable {
 
     /// Open the project that will own Linux first. The page and native files
     /// can use it immediately, while the caller opens the remaining IDs.
-    public func openInitialWorkspace(only name: String? = nil) throws -> [String] {
+    /// With an error handler, leave failed stores intact for explicit retry.
+    /// Without it (batch tools and probes), keep the original fail-fast behavior.
+    public func openInitialWorkspace(only name: String? = nil, onFailure: ((String) -> Void)? = nil) throws -> [String] {
         lock.lock(); pending.removeAll(); lock.unlock()
-        let projects = registry.projects
+        var projects = registry.projects
         if projects.isEmpty {
-            _ = try openProject(registry.create(name: "默认工作区", pluginEnabled: true))
-            return []
+            projects = [try registry.create(name: "默认工作区", pluginEnabled: true)]
+        } else if let name {
+            projects = projects.filter { $0.name == name }
+        } else {
+            let preferred = registry.preferredLinux
+            if let index = projects.firstIndex(where: { $0.id == preferred }) ?? projects.firstIndex(where: \.pluginEnabled) {
+                let first = projects.remove(at: index)
+                projects.insert(first, at: 0)
+            }
         }
-        if let name {
-            if let project = projects.first(where: { $0.name == name }) { _ = try openProject(project) }
-            return []
+        var candidates = projects[...]
+        while let project = candidates.popFirst() {
+            do {
+                _ = try openProject(project)
+                break
+            } catch {
+                guard let onFailure else { throw error }
+                onFailure(project.id)
+            }
         }
-        let preferred = registry.preferredLinux
-        let first = projects.first { $0.id == preferred } ?? projects.first(where: \.pluginEnabled) ?? projects[0]
-        _ = try openProject(first)
         lock.lock(); defer { lock.unlock() }
-        let remaining = projects.filter { open[$0.id] == nil }
+        let remaining = candidates.filter { open[$0.id] == nil }
         for project in remaining { pending[project.id] = project }
         return remaining.map(\.id)
     }

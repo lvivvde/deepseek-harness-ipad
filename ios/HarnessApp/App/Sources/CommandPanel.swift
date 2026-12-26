@@ -20,7 +20,7 @@ struct CommandPanel: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Label(project?.name ?? "正在打开工作区", systemImage: "folder")
+                    Label(project?.name ?? (model.workspacesReady ? "未绑定工作区" : "正在打开工作区"), systemImage: "folder")
                         .font(.headline).lineLimit(1)
                     Spacer()
                     if ready {
@@ -32,6 +32,8 @@ struct CommandPanel: View {
                         Text(project?.reason ?? model.diagnostic ?? "Linux 运行失败").foregroundStyle(.orange)
                     } else if let reason = project?.reason ?? model.failure {
                         Text(reason).foregroundStyle(.orange)
+                    } else if project == nil && !model.failedProjects.isEmpty {
+                        Text("请到文件中重试或恢复备份").foregroundStyle(.orange)
                     } else if model.workspacesReady && model.linux != "AVAILABLE" {
                         Text("Linux 不可用").foregroundStyle(.secondary)
                     } else {
@@ -40,6 +42,10 @@ struct CommandPanel: View {
                     }
                 }
                 .font(.subheadline)
+                if let preference = model.preferredProject, model.failedProjects.contains(preference), project != nil {
+                    Label("首选工作区未能打开。本次命令将在上方显示的工作区运行。", systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
                 ZStack(alignment: .topLeading) {
                     if text.isEmpty {
                         Text("输入 shell 命令").foregroundStyle(.secondary).padding(.leading, 5).padding(.top, 8)

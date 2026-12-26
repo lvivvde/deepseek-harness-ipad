@@ -26,7 +26,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
     private var keyboardLayout = KeyboardLayout.hidden
     #endif
     private let logs: URL
-    private let opening: Task<[String], Error>
+    private let opening: Task<WorkspaceLaunch, Error>
     /// The latest Worker event name, for the status line.
     var onEvent: ((String) -> Void)?
     /// Native calls can block (a Linux command, a model read); they never run on the main thread.
@@ -37,7 +37,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
     private var origin: URL?
     private static let logLimit = 8 << 20
 
-    init(host: AppHost, webRoot: URL, logs: URL, opening: Task<[String], Error>) {
+    init(host: AppHost, webRoot: URL, logs: URL, opening: Task<WorkspaceLaunch, Error>) {
         self.opening = opening
         self.host = host; assets = AssetServer(root: webRoot); self.logs = logs
         let config = WKWebViewConfiguration()

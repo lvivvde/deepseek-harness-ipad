@@ -542,6 +542,35 @@ final class AcceptanceUITests: XCTestCase {
     /// Keep this test in the app's private directory. Provider pickers are checked separately.
     func testProjectBackup() throws {
         let app = try isolated()
+        try roundTripBackup(in: app) {}
+    }
+
+    #if targetEnvironment(simulator)
+    func testRestoreBackupWhenTheOnlyProjectCannotOpen() throws {
+        let app = try isolated()
+        let root = URL(fileURLWithPath: try XCTUnwrap(app.launchEnvironment["HARNESS_CANDIDATE_ROOT"]))
+        XCTAssertNotNil(UUID(uuidString: root.lastPathComponent))
+        XCTAssertEqual(root.deletingLastPathComponent().lastPathComponent, "test-native")
+        let projects = root.appendingPathComponent("projects")
+        let files = FileManager.default
+        let placeholder = Data("unavailable".utf8)
+        var blocked: URL?
+        try roundTripBackup(in: app) {
+            app.terminate()
+            let entries = try files.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)
+            XCTAssertEqual(entries.count, 1)
+            let original = try XCTUnwrap(entries.first)
+            XCTAssertNotNil(UUID(uuidString: original.lastPathComponent))
+            let state = original.appendingPathComponent("state")
+            try files.moveItem(at: state, to: original.appendingPathComponent("preserved-state"))
+            try placeholder.write(to: state, options: .withoutOverwriting)
+            blocked = state
+        }
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(blocked)), placeholder)
+    }
+    #endif
+
+    private func roundTripBackup(in app: XCUIApplication, beforeRestart: () throws -> Void) throws {
         func tap(_ id: String) {
             let button = app.buttons[id].firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 10), id)
@@ -561,6 +590,7 @@ final class AcceptanceUITests: XCTestCase {
         tap("files.backups")
         tap("backup.create")
         XCTAssertTrue(app.buttons["backup.restore"].firstMatch.waitForExistence(timeout: 10))
+        try beforeRestart()
         launch(app)
         tap("native.files")
         tap("files.backups")

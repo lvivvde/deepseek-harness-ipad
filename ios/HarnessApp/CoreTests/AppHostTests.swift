@@ -184,6 +184,32 @@ final class AppHostTests: XCTestCase {
         XCTAssertNil(try ProjectRegistry(root: root).preferredLinux)
     }
 
+    func testUnavailablePreferenceDoesNotHideOtherWorkspacesOrChangeTheSavedChoice() throws {
+        let app = try host()
+        defer { app.shutdown() }
+        let healthy = try app.registry.create(name: "Alpha", pluginEnabled: true)
+        let broken = try app.registry.create(name: "Preferred", pluginEnabled: true)
+        let later = try app.registry.create(name: "Zulu", pluginEnabled: false)
+        try app.registry.preferLinux(broken.id)
+        let state = URL(fileURLWithPath: app.registry.state(broken))
+        try FileManager.default.moveItem(at: state, to: state.appendingPathExtension("old"))
+        let placeholder = Data("unreadable state".utf8)
+        try placeholder.write(to: state, options: .withoutOverwriting)
+        XCTAssertThrowsError(try app.openWorkspaces())
+        var failures: [String] = []
+        XCTAssertEqual(try app.openInitialWorkspace(only: broken.name) { failures.append($0) }, [])
+        XCTAssertEqual(failures, [broken.id])
+        XCTAssertThrowsError(try app.documents(for: healthy.id))
+        failures.removeAll()
+        XCTAssertEqual(try app.openInitialWorkspace { failures.append($0) }, [later.id])
+        XCTAssertEqual(failures, [broken.id])
+        XCTAssertNoThrow(try app.documents(for: healthy.id))
+        XCTAssertThrowsError(try app.documents(for: broken.id))
+        XCTAssertEqual(app.handle(["operation": "status"])["boundProject"] as? String, healthy.id)
+        XCTAssertEqual(try ProjectRegistry(root: root).preferredLinux, broken.id)
+        XCTAssertEqual(try Data(contentsOf: state), placeholder)
+    }
+
     func testLaunchOpensThePreferredProjectFirstAndKeepsOtherProjectsDiscoverable() throws {
         let app = try host()
         defer { app.shutdown() }

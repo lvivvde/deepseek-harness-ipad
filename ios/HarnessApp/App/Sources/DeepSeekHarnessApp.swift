@@ -129,6 +129,24 @@ private struct KeyboardHelp: View {
 }
 #endif
 
+/// Files and Status expose the same recovery action while a project is unavailable.
+struct WorkspaceRecoveryAction: View {
+    @ObservedObject var model: AppModel
+    let project: ProjectRow
+
+    var body: some View {
+        if model.failedProjects.contains(project.id) {
+            Button { model.retryWorkspace(project.id) } label: {
+                Label("重试打开「\(project.name)」", systemImage: "arrow.clockwise")
+            }
+            .accessibilityIdentifier("project.retry")
+        } else if model.openingProjects.contains(project.id) {
+            Label("正在打开「\(project.name)」", systemImage: "clock")
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// Linux, preview, session recovery and capabilities: the native state the official page cannot show.
 struct StatusSheet: View {
     @ObservedObject var model: AppModel
@@ -161,15 +179,7 @@ struct StatusSheet: View {
                 if !model.openingProjects.isEmpty || !model.failedProjects.isEmpty {
                     Section("工作区恢复") {
                         ForEach(model.projects.filter { !$0.open }) { project in
-                            if model.failedProjects.contains(project.id) {
-                                Button { model.retryWorkspace(project.id) } label: {
-                                    Label("重试打开「\(project.name)」", systemImage: "arrow.clockwise")
-                                }
-                                .accessibilityIdentifier("project.retry")
-                            } else if model.openingProjects.contains(project.id) {
-                                Label("正在打开「\(project.name)」", systemImage: "clock")
-                                    .foregroundStyle(.secondary)
-                            }
+                            WorkspaceRecoveryAction(model: model, project: project)
                         }
                     }
                 }

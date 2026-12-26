@@ -9,7 +9,7 @@ private let archiveType = UTType(exportedAs: "org.lvivvde.harness.project-backup
 struct ProjectBackupPanel: View {
     @ObservedObject var model: AppModel
     let host: AppHost
-    let project: ProjectRow
+    let project: ProjectRow?
     let restored: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var copies: [ProjectBackup] = []
@@ -63,13 +63,15 @@ struct ProjectBackupPanel: View {
 
     private var library: some View {
         List {
-            Section {
-                Label(project.name, systemImage: "folder")
-                if let notice { Text(notice).foregroundStyle(.secondary).font(.footnote) }
-                Button { create() } label: { Label("备份当前工作区", systemImage: "externaldrive.badge.plus") }
-                    .accessibilityIdentifier("backup.create")
-            } footer: {
-                Text("包含项目文件、隐藏文件、Git 历史和工作区文件草稿。聊天记录和输入框草稿单独保留。应用内的副本会随 App 删除，换机前请导出。")
+            if let project {
+                Section {
+                    Label(project.name, systemImage: "folder")
+                    if let notice { Text(notice).foregroundStyle(.secondary).font(.footnote) }
+                    Button { create(project.id) } label: { Label("备份当前工作区", systemImage: "externaldrive.badge.plus") }
+                        .accessibilityIdentifier("backup.create")
+                } footer: {
+                    Text("包含项目文件、隐藏文件、Git 历史和工作区文件草稿。聊天记录和输入框草稿单独保留。应用内的副本会随 App 删除，换机前请导出。")
+                }
             }
             Section {
                 Button { choosing = true } label: {
@@ -162,8 +164,8 @@ struct ProjectBackupPanel: View {
         run("读取备份…", { [host] in try host.registry.backups() }) { copies = $0 }
     }
 
-    private func create() {
-        run("正在备份工作区…", { [host, id = project.id] in try host.backupProject(id) }) { copy in
+    private func create(_ id: String) {
+        run("正在备份工作区…", { [host] in try host.backupProject(id) }) { copy in
             copies.insert(copy, at: 0)
             notice = "已在本机保存 " + ByteCountFormatter.string(fromByteCount: copy.size, countStyle: .file)
         }

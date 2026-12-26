@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import stat
@@ -11,6 +12,28 @@ import unittest
 BUILDER = Path(__file__).resolve().parents[1] / 'build-runtime.py'
 
 class RuntimeBuildTests(unittest.TestCase):
+    def test_read_only_tools_remain_traversable_when_built_with_private_umask(self):
+        # Stripping the Node archive's top directory leaves opt/node implicit.
+        entries = {
+            'opt': (stat.S_IFDIR | 0o755, b''),
+            'opt/node/bin': (stat.S_IFDIR | 0o755, b''),
+            'opt/node/bin/node': (stat.S_IFREG | 0o755, b'node'),
+            'opt/pnpm/bin/pnpm.mjs': (stat.S_IFREG | 0o644, b'pnpm'),
+            'usr/local/bin': (stat.S_IFDIR | 0o755, b''),
+            'opt/private': (stat.S_IFDIR | 0o700, b''),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = os.umask(0o077)
+            try:
+                runpy.run_path(str(BUILDER))['write_tree'](entries, root)
+            finally:
+                os.umask(original)
+            for name in ('opt/node', 'opt/pnpm', 'opt/pnpm/bin', 'usr/local'):
+                with self.subTest(name=name):
+                    self.assertEqual(stat.S_IMODE((root / name).stat().st_mode), 0o755)
+            self.assertEqual(stat.S_IMODE((root / 'opt/private').stat().st_mode), 0o700)
+
     def test_read_only_image_shares_equal_node_headers_without_changing_other_paths(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

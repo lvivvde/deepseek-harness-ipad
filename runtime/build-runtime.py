@@ -59,7 +59,19 @@ def read_tar(archive, entries, prefix='', strip=0):
         else:
             raise ValueError('Unsupported archive file type')
 
+def with_parent_directories(entries):
+    # Stripped archive roots (e.g. opt/node) and other implicit directories
+    # must be traversable by read-only guest services even under umask 077.
+    # Keep explicit archive permissions, including private directories.
+    result = entries.copy()
+    for name in entries:
+        for parent in PurePosixPath(name).parents:
+            if str(parent) != '.':
+                result.setdefault(str(parent), (stat.S_IFDIR | 0o755, b''))
+    return result
+
 def write_tree(entries, destination):
+    entries = with_parent_directories(entries)
     # The system image is mounted read-only. Node ships many architecture
     # directories with identical headers. Retain every path and permission.
     node_headers = {}
@@ -89,10 +101,7 @@ def write_tree(entries, destination):
             path.symlink_to(data.decode())
 
 def make_cpio(entries):
-    for name in list(entries):
-        for parent in PurePosixPath(name).parents:
-            if str(parent) != '.':
-                entries.setdefault(str(parent), (stat.S_IFDIR | 0o755, b''))
+    entries = with_parent_directories(entries)
     result = bytearray()
     def emit(name, mode, data, inode):
         encoded = name.encode() + b'\0'
@@ -239,6 +248,9 @@ def build(args, lock):
     entries['etc/passwd'] = (stat.S_IFREG | 0o644, b'root:x:0:0:root:/root:/bin/bash\n')
     entries['etc/group'] = (stat.S_IFREG | 0o644, b'root:x:0:\n')
     entries['etc/resolv.conf'] = (stat.S_IFLNK | 0o777, b'/run/resolv.conf')
+    # Fixed UTC default; all IANA zones remain available through TZ.
+    entries['etc/timezone'] = (stat.S_IFREG | 0o644, b'Etc/UTC\n')
+    entries['etc/localtime'] = (stat.S_IFLNK | 0o777, b'/usr/share/zoneinfo/Etc/UTC')
     entries['etc/udhcpc/default.script'] = (stat.S_IFREG | 0o755, (HERE / 'guest/default.script').read_bytes())
     entries['etc/gitconfig'] = (stat.S_IFREG | 0o644, (HERE / 'guest/gitconfig').read_bytes())
     if args.harness:
@@ -277,9 +289,6 @@ def build(args, lock):
             command = root / 'usr/local/bin' / name
             command.write_text('#!/bin/sh\nexec /opt/node/bin/corepack yarn "$@"\n')
             command.chmod(0o755)
-        # Fixed UTC default; all IANA zones remain available through TZ.
-        (root / 'etc/timezone').write_text('Etc/UTC\n')
-        (root / 'etc/localtime').symlink_to('/usr/share/zoneinfo/Etc/UTC')
         for command in ('python', 'python3', 'pip', 'pip3', 'gcc', 'g++', 'cc', 'c++', 'make', 'cmake', 'apt', 'apt-get'):
             stub = root / 'usr/local/bin' / command
             stub.write_text('#!/bin/sh\nprintf "%s\\n" "首版暂不支持 Python、原生编译或系统包安装；请使用纯 JS 或 linux-arm64 glibc 预编译依赖。" >&2\nexit 126\n')

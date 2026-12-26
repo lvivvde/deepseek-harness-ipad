@@ -258,9 +258,13 @@ public final class AppHost: @unchecked Sendable {
         var value: [String: Any] = ["id": project.id, "name": project.name, "pluginEnabled": project.pluginEnabled,
                                     "mount": project.mount, "open": isOpen, "writerUnknown": gateway?.lease?.state == .writerUnknown]
         if let gateway {
-            let facts = gateway.withStore { ($0.generation, $0.recoveryComparable, $0.unknownToolCalls.count, $0.draftList.count) }
-            value["recovery"] = ["comparison": recovery.comparison(project.id, generation: facts.0, available: facts.1),
-                                 "unknownCalls": facts.2, "drafts": facts.3]
+            let facts = gateway.withStore {
+                (generation: $0.generation, comparable: $0.recoveryComparable, unknown: $0.unknownToolCalls.count,
+                 drafts: $0.draftList.count, counts: $0.draftCounts)
+            }
+            value["recovery"] = ["comparison": recovery.comparison(project.id, generation: facts.generation, available: facts.comparable),
+                                 "unknownCalls": facts.unknown, "drafts": facts.drafts,
+                                 "missingDrafts": facts.counts.missing, "viewableDrafts": facts.counts.viewable]
         }
         let phase = plugin.phase(of: project.id)
         value["phase"] = Self.name(phase)

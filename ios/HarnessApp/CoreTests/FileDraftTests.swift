@@ -22,6 +22,42 @@ final class FileDraftTests: XCTestCase {
         return (AppHost(registry: registry, machine: AppHostTests.FakeMachine(), gitScripts: []), project)
     }
 
+    func testProjectStatusCountsMissingAndViewableDraftsSeparatelyAcrossReopens() throws {
+        let (app, project) = try conflict(Data("private proposal".utf8))
+        let registry = app.registry
+        let state = registry.state(project)
+        do {
+            let store = try WorkspaceStore(workspace: registry.workspace(project), state: state)
+            let path = RelativePath("private-name")
+            guard case .granted(let first) = try store.acquireLease("first"),
+                  case .draftHeld = try store.nativeWrite(path, Data([1]), base: nil),
+                  try store.releaseLease(fence: first.fence, reason: .completed)?.drafts.first?.status == .applied,
+                  case .conflict(let lost, _) = try store.nativeWrite(path, Data([2]), base: nil),
+                  case .granted = try store.acquireLease("second"),
+                  case .draftHeld = try store.nativeWrite(path, Data([3]), base: nil) else {
+                return XCTFail("expected applied, conflict and held writes")
+            }
+            try store.compact()
+            try FileManager.default.removeItem(atPath: state + "/drafts/" + lost)
+        }
+        // The second launch must still report the missing record even though it was detected on the first.
+        for operation in ["projects", "status"] {
+            let host = AppHost(registry: registry, machine: AppHostTests.FakeMachine(), gitScripts: [])
+            try host.openWorkspaces()
+            let projects = try XCTUnwrap(host.handle(["operation": operation])["projects"] as? [[String: Any]])
+            let row = try XCTUnwrap(projects.first)
+            let recovery = try XCTUnwrap(row["recovery"] as? [String: Any])
+            XCTAssertEqual(recovery["drafts"] as? Int, 4)
+            XCTAssertEqual(recovery["missingDrafts"] as? Int, 1)
+            XCTAssertEqual(recovery["viewableDrafts"] as? Int, 1)
+            XCTAssertEqual(row["writerUnknown"] as? Bool, true)
+            XCTAssertEqual(try host.documents(for: project.id).fileDrafts().map(\.status), [.conflict])
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: row), as: UTF8.self)
+            XCTAssertFalse(json.contains("private-name"))
+            XCTAssertFalse(json.contains("private proposal"))
+        }
+    }
+
     func testRestoredDraftOffersOriginalBytesWithoutReplacingTheWorkingFile() throws {
         let text = "冲突草稿\r\nCafe\u{301}！"
         let (app, original) = try conflict(Data(text.utf8))
@@ -49,6 +85,9 @@ final class FileDraftTests: XCTestCase {
         try Data("other".utf8).write(to: blob)
         XCTAssertThrowsError(try files.readDraft(item)) {
             XCTAssertEqual($0 as? AppError, AppError("DRAFT_UNAVAILABLE"))
+        }
+        XCTAssertThrowsError(try app.backupProject(project.id)) {
+            XCTAssertEqual($0 as? AppError, AppError("BACKUP_DRAFT_INCOMPLETE"))
         }
         try FileManager.default.removeItem(at: blob)
         XCTAssertThrowsError(try files.readDraft(item)) {
@@ -82,6 +121,9 @@ final class FileDraftTests: XCTestCase {
         try (bytes + Data([66])).write(to: blob)
         XCTAssertThrowsError(try files.readDraft(item)) {
             XCTAssertEqual($0 as? AppError, AppError("FS_TOO_LARGE"))
+        }
+        XCTAssertThrowsError(try app.backupProject(project.id)) {
+            XCTAssertEqual($0 as? AppError, AppError("BACKUP_TOO_LARGE"))
         }
     }
 
@@ -119,8 +161,35 @@ final class FileDraftTests: XCTestCase {
         let files = try app.documents(for: project.id)
         let item = try XCTUnwrap(files.fileDrafts().first)
         XCTAssertEqual(item.status, .recovered)
+        let projects = app.handle(["operation": "status"])["projects"] as? [[String: Any]]
+        let recovery = projects?.first?["recovery"] as? [String: Any]
+        XCTAssertEqual(recovery?["viewableDrafts"] as? Int, 1)
+        XCTAssertEqual(recovery?["missingDrafts"] as? Int, 0)
         XCTAssertEqual(item.exportName, "草稿-\(item.id.prefix(8))-中断.md")
         XCTAssertEqual(try files.readDraft(item).bytes, bytes)
         XCTAssertTrue(try files.list("src").isEmpty)
+    }
+
+    func testBackupRetainsAppliedDraftsButOnlyOffersUnappliedCopiesForViewing() throws {
+        let (app, project) = try conflict(Data("保留的冲突".utf8))
+        let registry = app.registry
+        do {
+            let store = try WorkspaceStore(workspace: registry.workspace(project), state: registry.state(project))
+            guard case .granted(let lease) = try store.acquireLease("write"),
+                  case .draftHeld = try store.nativeWrite(RelativePath("notes"), Data("已写入".utf8), base: nil) else {
+                return XCTFail("expected a held write")
+            }
+            _ = try store.releaseLease(fence: lease.fence, reason: .completed)
+        }
+        try app.openWorkspaces()
+        let saved = try app.backupProject(project.id)
+        let restored = try registry.restoreBackup(from: saved.url, as: "副本")
+        let row = app.handle(["operation": "project-open", "id": restored.id])["project"] as? [String: Any]
+        let recovery = try XCTUnwrap(row?["recovery"] as? [String: Any])
+        XCTAssertEqual(recovery["drafts"] as? Int, 2)
+        XCTAssertEqual(recovery["viewableDrafts"] as? Int, 1)
+        let files = try app.documents(for: restored.id)
+        XCTAssertEqual(files.fileDrafts().map(\.status), [.conflict])
+        XCTAssertEqual(try files.read("notes").text, "已写入")
     }
 }

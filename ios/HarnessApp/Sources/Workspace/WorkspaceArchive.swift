@@ -12,7 +12,6 @@ public enum WorkspaceArchive {
 
     private static let magic = Data("DSHPRJ01".utf8)
     private static let chunk = 128 * 1024
-    private static let draftLimit = 16 * 1024 * 1024
 
     private struct Item: Codable {
         enum Kind: String, Codable { case folder, file, link, draft }
@@ -107,14 +106,10 @@ public enum WorkspaceArchive {
         guard root >= 0 else { throw Failure.io }
         defer { close(root) }
         try pack(store.files, root, RelativePath(bytes: []), out)
-        let drafts = WorkspaceFiles(root: store.stateDirectory + "/drafts")
         for draft in store.draftList {
-            guard draft.status != .missing, draft.status != .held else { throw Failure.incompleteDraft }
-            let source = RelativePath(draft.id)
-            try source.validate()
-            guard source.components.count == 1 else { throw Failure.incompleteDraft }
-            let data = try drafts.readData(source, limit: draftLimit)
-            guard sha256(data) == draft.sha256 else { throw Failure.incompleteDraft }
+            guard draft.status.canArchive, let data = try store.verifiedDraftData(draft) else {
+                throw Failure.incompleteDraft
+            }
             let item = Item(kind: .draft, path: draft.path, mode: 0, size: data.count, status: draft.status)
             try item.check()
             try out.frame(JSONEncoder().encode(item))
@@ -229,7 +224,7 @@ public enum WorkspaceArchive {
             try item.check()
             if item.kind == .draft {
                 try flush(&unsynced)
-                guard let status = item.status, item.size <= draftLimit else { throw Failure.invalid }
+                guard let status = item.status, item.size <= Draft.copyLimit else { throw Failure.invalid }
                 let store = try recovered ?? WorkspaceStore(workspace: workspace, state: state)
                 recovered = store
                 try store.importDraft(item.path, input.read(item.size), status: status)

@@ -10,6 +10,8 @@ public struct Lease: Codable, Equatable {
 }
 
 public struct Draft: Codable, Equatable {
+    static let copyLimit = 16 << 20
+
     public enum Status: String, Codable, Sendable {
         /// Saved while a Linux writer held the lease; rebased when the lease is released.
         case held = "DRAFT_HELD"
@@ -20,12 +22,26 @@ public struct Draft: Codable, Equatable {
         case recovered = "RECOVERED"
         /// The record exists but its bytes are gone (external damage); reported, never invented.
         case missing = "MISSING"
+
+        package var isViewable: Bool { self == .conflict || self == .recovered }
+        var canArchive: Bool { isViewable || self == .applied }
     }
     public let id: String
     public let path: RelativePath
     public let base: String?
     public var status: Status
     public let sha256: String
+}
+
+/// Derived from the snapshot and journal. Status checks never rescan draft records or read their files.
+package struct DraftCounts {
+    package private(set) var viewable = 0
+    package private(set) var missing = 0
+
+    mutating func adjust(_ status: Draft.Status, by delta: Int = 1) {
+        if status.isViewable { viewable += delta }
+        if status == .missing { missing += delta }
+    }
 }
 
 public struct Change: Codable, Equatable {
@@ -176,7 +192,7 @@ struct State: Codable {
         if changes.count > Self.retainedChanges { changes.removeFirst(changes.count - Self.retainedChanges) }
     }
 
-    mutating func apply(_ record: Record) {
+    mutating func apply(_ record: Record, counts: inout DraftCounts) {
         switch record {
         case .baseline(let paths):
             setVersions(paths, generation: generation)
@@ -205,8 +221,13 @@ struct State: Codable {
             }
         case .draftAdd(let draft):
             drafts.append(draft)
+            counts.adjust(draft.status)
         case .draftStatus(let id, let status):
-            if let index = drafts.firstIndex(where: { $0.id == id }) { drafts[index].status = status }
+            if let index = drafts.firstIndex(where: { $0.id == id }) {
+                counts.adjust(drafts[index].status, by: -1)
+                drafts[index].status = status
+                counts.adjust(status)
+            }
         case .checkpoint(let serial, _):
             checkpointSerial = serial
             tools.removeAll { $0.outcome != nil }
@@ -233,6 +254,7 @@ public final class WorkspaceStore {
     public var fault: FaultHook? { didSet { journal.fault = fault } }
 
     private var state = State()
+    package private(set) var draftCounts = DraftCounts()
     private var journal: Journal!
     private let quarantine: Quarantine
     private var drafts: String { stateDirectory + "/drafts" }
@@ -254,7 +276,7 @@ public final class WorkspaceStore {
         // A checksummed record that does not decode was written by another format version: refuse
         // to open rather than guess.
         let decoder = JSONDecoder()
-        for payload in payloads { state.apply(try decoder.decode(Record.self, from: payload)) }
+        for payload in payloads { state.apply(try decoder.decode(Record.self, from: payload), counts: &draftCounts) }
         try recover()
         self.fault = fault
         journal.fault = fault
@@ -276,16 +298,23 @@ public final class WorkspaceStore {
         return try WorkspaceFiles(root: drafts).readData(RelativePath(draft.id), limit: .max)
     }
 
-    /// The same per-draft size limit as a workspace backup. Never rebase or release a writer here.
+    /// The native picker can only copy a currently viewable draft from this store.
     package func draftCopy(_ id: String) throws -> Data {
         guard id.utf8.count == 32, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
               let draft = state.drafts.first(where: { $0.id == id }),
-              draft.status == .conflict || draft.status == .recovered else {
+              draft.status.isViewable, let data = try verifiedDraftData(draft) else {
             throw WorkspaceError.pathRefused("DRAFT_UNAVAILABLE")
         }
-        let data = try WorkspaceFiles(root: drafts).readData(RelativePath(id), limit: 16 << 20)
-        guard sha256(data) == draft.sha256 else { throw WorkspaceError.pathRefused("DRAFT_UNAVAILABLE") }
         return data
+    }
+
+    /// A malformed leaf or digest mismatch signals an incomplete draft. Keep size and I/O errors distinct.
+    func verifiedDraftData(_ draft: Draft) throws -> Data? {
+        let source = RelativePath(draft.id)
+        try source.validate()
+        guard source.components.count == 1 else { return nil }
+        let data = try WorkspaceFiles(root: drafts).readData(source, limit: Draft.copyLimit)
+        return sha256(data) == draft.sha256 ? data : nil
     }
 
     // MARK: Journal
@@ -296,7 +325,7 @@ public final class WorkspaceStore {
     private func record(_ record: Record) throws {
         let payload = try JSONEncoder().encode(record)
         try journal.append(payload)
-        state.apply(record)
+        state.apply(record, counts: &draftCounts)
         if journal.recordCount >= compactionThreshold { try? compact() }
     }
 
@@ -320,6 +349,7 @@ public final class WorkspaceStore {
         let data = try Data(contentsOf: URL(fileURLWithPath: path))
         if let body = Self.unsealed(Self.snapshotMagic, data), let snapshot = try? JSONDecoder().decode(Snapshot.self, from: body) {
             state = snapshot.state
+            for draft in state.drafts { draftCounts.adjust(draft.status) }
             return snapshot.through
         }
         let kept = try quarantine.move(path, label: "state.snapshot")
@@ -558,7 +588,7 @@ public final class WorkspaceStore {
     /// the bytes and their status, never a pending instruction or old token.
     func importDraft(_ path: RelativePath, _ data: Data, status: Draft.Status) throws {
         try path.validate()
-        guard status == .conflict || status == .applied || status == .recovered else {
+        guard status.canArchive else {
             throw WorkspaceError.pathRefused("DRAFT_STATUS_REFUSED")
         }
         _ = try keepDraft(path, data, base: nil, status: status)

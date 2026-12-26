@@ -117,6 +117,8 @@ final class AcceptanceUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         let margin = page.frame.maxY - settings.frame.maxY
         let keyboard = app.keyboards.firstMatch
+        let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
+        let hint = app.staticTexts["native.keyboardHint"].firstMatch
         func checkTools() {
             for name in ["native.compose", "native.files", "native.command", "native.status"] {
                 let tool = app.buttons[name].firstMatch
@@ -125,9 +127,24 @@ final class AcceptanceUITests: XCTestCase {
                 XCTAssertFalse(tool.frame.intersects(page.frame), "\(name) covers workbench content")
             }
         }
-        func checkLayout() {
-            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        func checkDocked() {
+            // A keyboard element can survive at zero height, or expose only shortcuts.
+            XCTAssertTrue(key.waitForExistence(timeout: 5), "Expected a full keyboard, not just the shortcut bar")
+            XCTAssertTrue(key.isHittable)
+            XCTAssertGreaterThan(keyboard.frame.height, 90)
+            XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
+            XCTAssertFalse(hint.exists)
             XCTAssertTrue(editor.isHittable)
+        }
+        func typeLetter() {
+            let previous = editor.value as? String
+            key.tap()
+            let entered = editor.value as? String
+            XCTAssertNotEqual(entered, previous)
+            XCTAssertTrue(entered?.lowercased().contains("a") == true)
+        }
+        func checkLayout() {
+            checkDocked()
             XCTAssertTrue(page.frame.contains(editor.frame))
             XCTAssertLessThanOrEqual(page.frame.maxY, keyboard.frame.minY + 1)
             XCTAssertEqual(page.frame.maxY - settings.frame.maxY, margin, accuracy: 3)
@@ -142,23 +159,23 @@ final class AcceptanceUITests: XCTestCase {
             }
         }
         checkTools()
+        XCTAssertFalse(hint.exists)
         editor.tap()
         checkLayout()
-        let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
-        XCTAssertTrue(key.waitForExistence(timeout: 3))
-        key.tap()
+        typeLetter()
         checkLayout()
         device.orientation = .portrait
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        XCTAssertTrue(editor.isHittable)
+        checkDocked()
         device.orientation = .landscapeLeft
         checkLayout()
         // iPad's hide-keyboard key is in the bottom right of the docked keyboard.
         keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.90)).tap()
-        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         checkTools()
+        XCTAssertFalse(keyboard.exists && keyboard.frame.height > 90)
+        // A single tap must bring back a usable keyboard without a recovery gesture.
         editor.tap()
         checkLayout()
+        typeLetter()
     }
 
     #if targetEnvironment(simulator)
@@ -181,7 +198,7 @@ final class AcceptanceUITests: XCTestCase {
         let help = app.buttons["native.keyboardHelp"].firstMatch
         XCTAssertTrue(help.waitForExistence(timeout: 5))
         help.tap()
-        for hint in ["显示键盘", "浮动键盘"] {
+        for hint in ["显示键盘", "点工作台空白处", "浮动键盘"] {
             let text = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", hint)).firstMatch
             XCTAssertTrue(text.waitForExistence(timeout: 3), hint)
         }

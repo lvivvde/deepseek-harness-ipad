@@ -270,9 +270,13 @@ struct NativeStart: ViewModifier {
         // opens. Give tools their own space without replacing the WebView.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !composer.visible && model.previewURL == nil && model.keyboardLayout != .docked {
+                let shortcuts = model.keyboardLayout == .shortcuts
+                let maxLabelSize: DynamicTypeSize = shortcuts ? .xxxLarge : .accessibility5
                 ViewThatFits(in: .horizontal) {
-                    tools.labelStyle(.titleAndIcon).fixedSize()
-                    tools.labelStyle(.iconOnly).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    tools(spacing: 16).labelStyle(.titleAndIcon).fixedSize()
+                        .dynamicTypeSize(...maxLabelSize)
+                    tools(spacing: shortcuts ? 4 : 16).labelStyle(.iconOnly)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 }
                 .buttonStyle(UtilityButtonStyle())
                 .frame(maxWidth: .infinity)
@@ -295,8 +299,9 @@ struct NativeStart: ViewModifier {
         }
     }
 
-    private var tools: some View {
-        HStack(spacing: 16) {
+    private func tools(spacing: CGFloat) -> some View {
+        HStack(spacing: spacing) {
+            if model.keyboardLayout == .shortcuts { keyboardHint }
             Button { composer.show() } label: {
                 Label("草稿", systemImage: composer.text.isEmpty ? "square.and.pencil" : "pencil.and.list.clipboard")
                     .overlay(alignment: .topTrailing) {
@@ -311,6 +316,26 @@ struct NativeStart: ViewModifier {
             command
             status
         }
+    }
+
+    // A hardware keyboard can also leave the shortcut bar visible. Keep this
+    // passive and in the same row so typing and focus stay with the workbench.
+    private var keyboardHint: some View {
+        let instruction = "点快捷栏的「拼」或键盘图标，选「显示键盘」"
+        return ViewThatFits(in: .horizontal) {
+            Text(instruction).fixedSize()
+            Text("「拼」或键盘图标 → 显示键盘").fixedSize()
+            Text("拼 / \(Image(systemName: "keyboard"))\n显示键盘")
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .multilineTextAlignment(.center)
+                .font(.caption)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .accessibilityLabel(instruction)
+        .accessibilityIdentifier("native.keyboardHint")
     }
 
     private var header: some View {

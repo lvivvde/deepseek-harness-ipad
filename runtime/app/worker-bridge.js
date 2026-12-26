@@ -890,17 +890,22 @@ self.candidateRestore = mounted => candidateRecovery.restore(mounted);
 // MARK: Projects (only projects the user opened natively become workspaces)
 
 const candidateRegistered = new Set();
-let candidateEarlyProjects = [];
+const candidateEarlyProjects = [];
 let candidateRegister = project => { candidateEarlyProjects.push(project); };
 // The registry's own `create`, kept once the official one is wrapped below.
 let candidateCreateWorkspace = (registry, mount, name) => registry.create(mount, name);
 async function candidateRegisterProject(ctx, project) {
   if (!project?.open || !candidateInside(project.mount) || candidateRegistered.has(project.mount)) return;
   candidateRegistered.add(project.mount);
-  // The VFS directory only lists the project under /dsh/workspace; its contents are native.
-  candidateVfsMkdir(project.mount, {recursive: true});
-  const registry = ctx.get('workspaceRegistry');
-  if (!(await registry.resolveByPath(project.mount))) await candidateCreateWorkspace(registry, project.mount, project.name);
+  try {
+    // The VFS directory only lists the project under /dsh/workspace; its contents are native.
+    candidateVfsMkdir(project.mount, {recursive: true});
+    const registry = ctx.get('workspaceRegistry');
+    if (!(await registry.resolveByPath(project.mount))) await candidateCreateWorkspace(registry, project.mount, project.name);
+  } catch (error) {
+    candidateRegistered.delete(project.mount);
+    throw error;
+  }
 }
 // The page forwards a project the user just opened natively.
 self.candidateProjectOpened = project => candidateRegister(project);
@@ -1005,8 +1010,11 @@ self.candidateInstall = async (ctx, loader, vfs) => {
   await ctx.get('credentials').set(candidateKeyRef, candidatePlaceholder);
   candidateInstallCredentials(ctx);
   const {projects} = await candidateNative('projects');
-  for (const project of [...projects, ...candidateEarlyProjects]) await candidateRegisterProject(ctx, project);
-  candidateEarlyProjects = [];
+  for (const project of projects) await candidateRegisterProject(ctx, project);
+  // Iterate the live queue. Opening a project in Files or finishing a background
+  // scan can append another notification during either registry await.
+  for (const project of candidateEarlyProjects) await candidateRegisterProject(ctx, project);
+  candidateEarlyProjects.length = 0;
   candidateInstallWorkspaces(ctx);
   candidateRegister = project => candidateRegisterProject(ctx, project)
     .catch(error => candidateLog({event: 'project-register-failed', code: error.code ?? String(error)}));

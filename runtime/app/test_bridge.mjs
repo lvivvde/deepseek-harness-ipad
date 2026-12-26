@@ -150,6 +150,43 @@ test('install registers the open projects and checkpoints the home without the c
   assert.deepEqual(calls.workspaces.at(-1), ['/dsh/workspace/delta', 'Delta']);
 });
 
+test('install registers projects opened while an earlier workspace is still resolving', async () => {
+  const [alpha, beta, gamma] = ['Alpha', 'Beta', 'Gamma'].map(name => ({name, mount: '/dsh/workspace/' + name, open: true}));
+  const {self, map} = load(host([alpha]));
+  const {ctx, loader, calls} = services(map);
+  const vfs = memoryVfs();
+  await self.candidateRestore(vfs);
+  ctx.get('workspaceRegistry').resolveByPath = async mount => {
+    await tick();
+    if (mount === alpha.mount) self.candidateProjectOpened(beta);
+    if (mount === beta.mount) {
+      self.candidateProjectOpened(beta);
+      self.candidateProjectOpened(gamma);
+    }
+  };
+  await self.candidateInstall(ctx, loader, vfs);
+  assert.deepEqual(calls.workspaces, [alpha, beta, gamma].map(p => [p.mount, p.name]));
+  for (const project of [alpha, beta, gamma]) assert.ok(vfs.directories.has(project.mount));
+});
+
+test('a failed late workspace registration can retry without duplicating a successful one', async () => {
+  const project = {name: 'Later', mount: '/dsh/workspace/Later', open: true};
+  const {self, map} = load(host());
+  const {ctx, loader, calls} = services(map);
+  const vfs = memoryVfs();
+  await self.candidateRestore(vfs);
+  let attempts = 0;
+  ctx.get('workspaceRegistry').resolveByPath = async () => {
+    if (++attempts === 1) throw new Error('registry not ready');
+  };
+  await self.candidateInstall(ctx, loader, vfs);
+  await self.candidateProjectOpened(project);
+  assert.equal(calls.workspaces.length, 0);
+  await self.candidateProjectOpened(project);
+  await self.candidateProjectOpened(project);
+  assert.deepEqual(calls.workspaces, [[project.mount, project.name]]);
+});
+
 test('a shell command in a project runs on Linux and a cancel reaches the same operation', async () => {
   let release;
   const {self, native, map} = load(body => {

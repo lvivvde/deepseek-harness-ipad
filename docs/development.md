@@ -52,6 +52,15 @@ make test
 
 [仓库检查](../.github/workflows/check.yml)在 Linux 上检查脚本和空白，在 PR、主干推送和标签推送时另用 [macOS 运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)执行上述四步。工作流用 [checkout](https://github.com/actions/checkout) 检出仓库，用 [setup-node](https://github.com/actions/setup-node) 和 [setup-python](https://github.com/actions/setup-python) 设置环境。实际点按、旋转、键盘、Linux 执行和真机签名要单独验收。
 
+原生 Git 对照会逐字节比较标准错误输出。不同版本的 Git 对空嵌套仓库和索引锁的提示有差异。本机默认用 `/usr/bin/git`，CI 用[发行源码清单](../runtime/release/dependencies.py)锁定的 Git 2.54.0。要复现 CI 的对照环境，可在仓库根目录运行以下命令。
+
+```sh
+python3 runtime/release/build_test_git.py --fetch &&
+HARNESS_TEST_GIT="$PWD/build/test-git/git" node --test runtime/native-git/test_native_git.mjs
+```
+
+若已有 `build/sources/extras/git-2.54.0.tar.xz`，可省略 `--fetch` 离线构建。脚本先核对源码包的 SHA-256，只在 `build/` 内编译测试程序。运行完整回归时也可以使用 `HARNESS_TEST_GIT="$PWD/build/test-git/git" make test`。
+
 另用 `HARNESS_LIVE_REGISTRY=1 node --test runtime/app/test_pnpm.mjs` 检查五个真实插件样本的安装和拒绝结果。该项访问 npm，不调用模型。1.1.0 的[验收记录](validation/native-startup-ipa.md)区分默认测试、可选联网测试和真机结果。
 
 可用 `HARNESS_LIVE_WEB_FETCH=1 swift test --package-path ios/HarnessApp --filter WebFetch` 检查 GitHub 返回的公开分支信息。这项检查不使用模型 Key，要求系统 DNS 返回公网地址。如果代理把域名解析成保留地址，原生读取会拒绝连接。参见 [iPad 联网复测与排查](validation/ipad-network.md)。

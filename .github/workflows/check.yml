@@ -41,5 +41,11 @@ jobs:
         run: |
           make dependencies
           make web
+      - name: Build the reference Git for native comparisons
+        run: |
+          /usr/bin/git --version
+          python3 runtime/release/build_test_git.py --fetch
       - name: Run Swift, Worker, Git and packaging regressions
+        env:
+          HARNESS_TEST_GIT: ${{ github.workspace }}/build/test-git/git
         run: make test

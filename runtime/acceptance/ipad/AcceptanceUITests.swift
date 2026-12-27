@@ -307,6 +307,9 @@ final class AcceptanceUITests: XCTestCase {
 
     private func checkRowActions(_ labels: [String], after title: XCUIElement, in page: XCUIElement) {
         let row = title.frame
+        let settings = page.otherElements["设置"].firstMatch
+        XCTAssertTrue(settings.isHittable)
+        let bottom = settings.frame.minY
         var right = row.maxX
         for label in labels {
             let button = page.buttons[label].firstMatch
@@ -315,6 +318,7 @@ final class AcceptanceUITests: XCTestCase {
             XCTAssertTrue(page.frame.contains(frame), label)
             XCTAssertEqual(frame.midY, row.midY, accuracy: 2, label)
             XCTAssertGreaterThanOrEqual(frame.minX, right, label)
+            XCTAssertLessThanOrEqual(frame.maxY, bottom, label)
             XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 24, label)
             right = frame.maxX
         }
@@ -348,6 +352,12 @@ final class AcceptanceUITests: XCTestCase {
         if later.waitForExistence(timeout: 3) { later.tap() }
         XCTAssertTrue(page.staticTexts["新会话"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(hint.exists)
+        // Two sessions must fit above Settings even in the short landscape window.
+        editor.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
+            .wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
         let matches = page.staticTexts.matching(NSPredicate(format: "label ==[c] %@", message))
         let row = matches.firstMatch
         let divider = page.buttons["收起侧边栏"].firstMatch.frame.maxX

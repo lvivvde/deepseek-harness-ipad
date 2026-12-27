@@ -305,6 +305,21 @@ final class AcceptanceUITests: XCTestCase {
         XCTAssertEqual(draft.value as? String, "editing")
     }
 
+    private func checkRowActions(_ labels: [String], after title: XCUIElement, in page: XCUIElement) {
+        let row = title.frame
+        var right = row.maxX
+        for label in labels {
+            let button = page.buttons[label].firstMatch
+            XCTAssertTrue(button.isHittable, label)
+            let frame = button.frame
+            XCTAssertTrue(page.frame.contains(frame), label)
+            XCTAssertEqual(frame.midY, row.midY, accuracy: 2, label)
+            XCTAssertGreaterThanOrEqual(frame.minX, right, label)
+            XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 24, label)
+            right = frame.maxX
+        }
+    }
+
     /// A locally refused message gives us a real history row without a key or network call.
     func testWorkbenchHistoryOpensOnFirstTap() throws {
         let device = XCUIDevice.shared
@@ -338,6 +353,7 @@ final class AcceptanceUITests: XCTestCase {
         let divider = page.buttons["收起侧边栏"].firstMatch.frame.maxX
         XCTAssertTrue(row.isHittable)
         XCTAssertLessThan(row.frame.maxX, divider)
+        checkRowActions(["会话“\(row.label)”的操作", "归档会话", "置顶会话"], after: row, in: page)
         row.tap()
 
         // Check the transcript and its local error in the main pane.
@@ -369,7 +385,9 @@ final class AcceptanceUITests: XCTestCase {
                 $0.isHittable && $0.frame.maxX < divider
             }
             XCTAssertEqual(sidebar.count, 1)
-            try XCTUnwrap(sidebar.first).tap()
+            let title = try XCTUnwrap(sidebar.first)
+            checkRowActions(["工作区“默认工作区”的操作", "在“默认工作区”中新建会话"], after: title, in: page)
+            title.tap()
         }
         try tapWorkspace()
         XCTAssertTrue(session.waitForNonExistence(timeout: 5), "One tap should collapse the workspace")

@@ -305,18 +305,32 @@ final class AcceptanceUITests: XCTestCase {
         XCTAssertEqual(draft.value as? String, "editing")
     }
 
-    private func checkRowActions(_ labels: [String], after title: XCUIElement, in page: XCUIElement) {
-        let row = title.frame
+    private func sidebarTitle(_ text: String, in page: XCUIElement, before divider: CGFloat) throws -> XCUIElement {
+        let titles = page.staticTexts.matching(NSPredicate(format: "label ==[c] %@", text))
+        let sidebar = titles.allElementsBoundByAccessibilityElement.filter { $0.frame.maxX < divider }
+        XCTAssertEqual(sidebar.count, 1, text)
+        let title = try XCTUnwrap(sidebar.first)
+        XCTAssertTrue(title.isHittable && page.frame.contains(title.frame), text)
+        return title
+    }
+
+    private func checkRowActions(_ labels: [String], after title: XCUIElement, in page: XCUIElement) throws {
+        let titleFrame = title.frame
         let settings = page.otherElements["设置"].firstMatch
         XCTAssertTrue(settings.isHittable)
         let bottom = settings.frame.minY
-        var right = row.maxX
+        var right = titleFrame.maxX
         for label in labels {
-            let button = page.buttons[label].firstMatch
-            XCTAssertTrue(button.isHittable, label)
+            // Archive and Pin have the same labels in every session.
+            let buttons = page.buttons.matching(NSPredicate(format: "label == %@", label))
+            let aligned = buttons.allElementsBoundByAccessibilityElement.filter {
+                abs($0.frame.midY - titleFrame.midY) <= 2
+            }
+            XCTAssertEqual(aligned.count, 1, "\(title.label) – \(label)")
+            let button = try XCTUnwrap(aligned.first)
+            XCTAssertTrue(button.isEnabled && button.isHittable, label)
             let frame = button.frame
             XCTAssertTrue(page.frame.contains(frame), label)
-            XCTAssertEqual(frame.midY, row.midY, accuracy: 2, label)
             XCTAssertGreaterThanOrEqual(frame.minX, right, label)
             XCTAssertLessThanOrEqual(frame.maxY, bottom, label)
             XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 24, label)
@@ -324,8 +338,7 @@ final class AcceptanceUITests: XCTestCase {
         }
     }
 
-    /// A locally refused message gives us a real history row without a key or network call.
-    func testWorkbenchHistoryOpensOnFirstTap() throws {
+    private func withLandscapeWorkbench(_ test: @MainActor (XCUIApplication, XCUIElement) throws -> Void) throws {
         let device = XCUIDevice.shared
         let original = device.orientation
         defer {
@@ -335,75 +348,93 @@ final class AcceptanceUITests: XCTestCase {
         }
         device.orientation = .landscapeLeft
         let app = try isolated()
-        let page = workbench(app)
-        let message = "amberpine"
-        let editor = page.textViews.firstMatch
-        editor.tap()
-        editor.typeText(message)
-        let send = page.buttons["发送消息"].firstMatch
-        enabled(send)
-        send.tap()
-        let hint = page.staticTexts.matching(NSPredicate(format: "label CONTAINS '设置 → 模型'")).firstMatch
-        XCTAssertTrue(hint.waitForExistence(timeout: 10))
+        try test(app, workbench(app))
+    }
 
-        let create = page.buttons.matching(NSPredicate(format: "label == '新建会话'"))
-        try XCTUnwrap(create.allElementsBoundByAccessibilityElement.max { $0.frame.midY < $1.frame.midY }).tap()
-        let later = page.buttons["稍后配置"].firstMatch
-        if later.waitForExistence(timeout: 3) { later.tap() }
-        XCTAssertTrue(page.staticTexts["新会话"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(hint.exists)
-        // Two sessions must fit above Settings even in the short landscape window.
-        editor.tap()
-        let keyboard = app.keyboards.firstMatch
-        XCTAssertTrue(keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
-            .wait(for: \.isHittable, toEqual: true, timeout: 5))
-        XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
-        let matches = page.staticTexts.matching(NSPredicate(format: "label ==[c] %@", message))
-        let row = matches.firstMatch
-        let divider = page.buttons["收起侧边栏"].firstMatch.frame.maxX
-        XCTAssertTrue(row.isHittable)
-        XCTAssertLessThan(row.frame.maxX, divider)
-        checkRowActions(["会话“\(row.label)”的操作", "归档会话", "置顶会话"], after: row, in: page)
-        row.tap()
+    /// Two local refusals give us distinct histories without a key or network call.
+    func testWorkbenchHistoryOpensOnFirstTap() throws {
+        try withLandscapeWorkbench { app, page in
+            let first = "acorn", second = "cedarbrookextendednotes"
+            let settings = page.otherElements["设置"].firstMatch
+            let collapse = page.buttons["收起侧边栏"].firstMatch
+            let divider = collapse.frame.maxX
+            let margin = page.frame.maxY - settings.frame.maxY
+            let editor = page.textViews.firstMatch
+            let send = page.buttons["发送消息"].firstMatch
+            let hint = page.staticTexts.matching(NSPredicate(format: "label CONTAINS '设置 → 模型'")).firstMatch
+            @MainActor func startHistory(_ message: String) {
+                XCTAssertFalse(hint.exists)
+                editor.tap()
+                editor.typeText(message)
+                enabled(send)
+                send.tap()
+                XCTAssertTrue(hint.waitForExistence(timeout: 10))
+            }
 
-        // Check the transcript and its local error in the main pane.
-        XCTAssertTrue(hint.waitForExistence(timeout: 5), "A single tap must reopen the conversation")
-        XCTAssertTrue(hint.isHittable && hint.frame.minX > divider)
-        let main = matches.allElementsBoundByAccessibilityElement.filter { $0.frame.minX > divider }
-        XCTAssertGreaterThanOrEqual(main.count, 2, "Expected the history title and original message in the main pane")
+            startHistory(first)
+            let create = page.buttons.matching(NSPredicate(format: "label == '新建会话'"))
+            try XCTUnwrap(create.allElementsBoundByAccessibilityElement.max { $0.frame.midY < $1.frame.midY }).tap()
+            let later = page.buttons["稍后配置"].firstMatch
+            if later.waitForExistence(timeout: 3) { later.tap() }
+            XCTAssertTrue(page.staticTexts["新会话"].firstMatch.waitForExistence(timeout: 5))
+            startHistory(second)
+
+            // Two sessions must fit above Settings even in the short landscape window.
+            editor.tap()
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
+                .wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
+            for message in [first, second] {
+                let title = try sidebarTitle(message, in: page, before: divider)
+                try checkRowActions(["会话“\(title.label)”的操作", "归档会话", "置顶会话"], after: title, in: page)
+            }
+
+            @MainActor func open(_ message: String, draft: String, enterDraft: Bool) throws {
+                try sidebarTitle(message, in: page, before: divider).tap()
+                // The sidebar title remains present. Wait for the heading and message too.
+                let matches = page.staticTexts.matching(NSPredicate(format: "label ==[c] %@", message))
+                XCTAssertTrue(matches.element(boundBy: 2).waitForExistence(timeout: 5), message)
+                let main = matches.allElementsBoundByAccessibilityElement.filter { $0.frame.minX > divider }
+                XCTAssertGreaterThanOrEqual(main.count, 2, message)
+                XCTAssertTrue(hint.isHittable && hint.frame.minX > divider, message)
+                if enterDraft {
+                    XCTAssertFalse(send.isEnabled, "Expected a fresh composer for \(message)")
+                    if !editor.hasFocus { editor.tap() }
+                    editor.typeText(draft)
+                }
+                expectation(for: NSPredicate(format: "value ==[c] %@", draft), evaluatedWith: editor)
+                waitForExpectations(timeout: 5)
+                XCTAssertEqual(page.frame.maxY - settings.frame.maxY, margin, accuracy: 3, message)
+                let heading = try XCTUnwrap(main.min { $0.frame.midY < $1.frame.midY })
+                XCTAssertTrue(page.frame.contains(heading.frame) && heading.isHittable, message)
+                XCTAssertTrue(page.frame.contains(collapse.frame) && collapse.isHittable, message)
+            }
+            for enterDraft in [true, false] {
+                try open(first, draft: "blueorchid", enterDraft: enterDraft)
+                try open(second, draft: "yellowrose", enterDraft: enterDraft)
+            }
+        }
     }
 
     func testWorkbenchWorkspaceTogglesOnFirstTap() throws {
-        let device = XCUIDevice.shared
-        let original = device.orientation
-        defer {
-            if (original.isPortrait || original.isLandscape) && original != device.orientation {
-                device.orientation = original
-            }
-        }
-        device.orientation = .landscapeLeft
-        let app = try isolated()
-        let page = workbench(app)
-        let session = page.staticTexts["新会话"].firstMatch
-        XCTAssertTrue(session.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        try withLandscapeWorkbench { _, page in
+            let session = page.staticTexts["新会话"].firstMatch
+            XCTAssertTrue(session.wait(for: \.isHittable, toEqual: true, timeout: 5))
 
-        // The composer also names the active workspace. Only tap the sidebar title.
-        let divider = page.buttons["收起侧边栏"].firstMatch.frame.maxX
-        func tapWorkspace() throws {
-            let titles = page.staticTexts.matching(NSPredicate(format: "label == '默认工作区'"))
-            let sidebar = titles.allElementsBoundByAccessibilityElement.filter {
-                $0.isHittable && $0.frame.maxX < divider
+            // The composer also names the active workspace. Only tap the sidebar title.
+            let divider = page.buttons["收起侧边栏"].firstMatch.frame.maxX
+            @MainActor func tapWorkspace() throws {
+                let title = try sidebarTitle("默认工作区", in: page, before: divider)
+                try checkRowActions(["工作区“默认工作区”的操作", "在“默认工作区”中新建会话"], after: title, in: page)
+                title.tap()
             }
-            XCTAssertEqual(sidebar.count, 1)
-            let title = try XCTUnwrap(sidebar.first)
-            checkRowActions(["工作区“默认工作区”的操作", "在“默认工作区”中新建会话"], after: title, in: page)
-            title.tap()
+            try tapWorkspace()
+            XCTAssertTrue(session.waitForNonExistence(timeout: 5), "One tap should collapse the workspace")
+            try tapWorkspace()
+            XCTAssertTrue(session.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                          "One tap should reopen the workspace")
         }
-        try tapWorkspace()
-        XCTAssertTrue(session.waitForNonExistence(timeout: 5), "One tap should collapse the workspace")
-        try tapWorkspace()
-        XCTAssertTrue(session.wait(for: \.isHittable, toEqual: true, timeout: 5),
-                      "One tap should reopen the workspace")
     }
 
     func testWorkbenchSessionSearchWithDockedKeyboard() throws {

@@ -267,11 +267,14 @@ extension WebHost: UIScrollViewDelegate {
       const style = document.createElement('style');
       const session = '[role="treeitem"][data-row-key^="session:"][aria-selected]';
       const workspace = '[role="treeitem"][data-row-key^="workspace:"][aria-expanded]';
+      const actions = `:is(${session}, ${workspace}) > [class$="_rowActions"]`;
       style.textContent = `
-        ${session} > [class$="_rowActions"] { display: inline-flex; margin-inline-start: 6px; }
+        ${actions} { display: inline-flex; gap: 4px; height: 28px; }
+        ${actions} button[class$="_iconButton"] { width: 28px; height: 28px; }
+        ${session} > [class$="_rowActions"] { margin-inline-start: 6px; }
         ${session} > [class$="_time"] { display: block; }
         ${session} > [class$="_pinIndicator"] { display: inline-flex; }
-        ${workspace} > [class$="_rowActions"], ${workspace} > [class*="_folder"] { display: inline-flex; }
+        ${workspace} > [class*="_folder"] { display: inline-flex; }
         ${workspace} > [class$="_chevron"] { display: none; }
       `;
       document.head.appendChild(style);

@@ -351,6 +351,12 @@ final class AcceptanceUITests: XCTestCase {
         try test(app, workbench(app))
     }
 
+    private func newSessionButton(in page: XCUIElement) throws -> XCUIElement {
+        // Taller windows also show a brand button above New Session with the same label.
+        let buttons = page.buttons.matching(NSPredicate(format: "label == '新建会话'"))
+        return try XCTUnwrap(buttons.allElementsBoundByAccessibilityElement.max { $0.frame.midY < $1.frame.midY })
+    }
+
     /// Two local refusals give us distinct histories without a key or network call.
     func testWorkbenchHistoryOpensOnFirstTap() throws {
         try withLandscapeWorkbench { app, page in
@@ -372,8 +378,7 @@ final class AcceptanceUITests: XCTestCase {
             }
 
             startHistory(first)
-            let create = page.buttons.matching(NSPredicate(format: "label == '新建会话'"))
-            try XCTUnwrap(create.allElementsBoundByAccessibilityElement.max { $0.frame.midY < $1.frame.midY }).tap()
+            try newSessionButton(in: page).tap()
             let later = page.buttons["稍后配置"].firstMatch
             if later.waitForExistence(timeout: 3) { later.tap() }
             XCTAssertTrue(page.staticTexts["新会话"].firstMatch.waitForExistence(timeout: 5))
@@ -390,30 +395,48 @@ final class AcceptanceUITests: XCTestCase {
                 try checkRowActions(["会话“\(title.label)”的操作", "归档会话", "置顶会话"], after: title, in: page)
             }
 
-            @MainActor func open(_ message: String, draft: String, enterDraft: Bool) throws {
+            let tabs = page.descendants(matching: .any).matching(NSPredicate(format: "label == '轨迹'")).firstMatch
+            @MainActor func open(_ message: String) throws {
                 try sidebarTitle(message, in: page, before: divider).tap()
-                // The sidebar title remains present. Wait for the heading and message too.
                 let matches = page.staticTexts.matching(NSPredicate(format: "label ==[c] %@", message))
                 XCTAssertTrue(matches.element(boundBy: 2).waitForExistence(timeout: 5), message)
-                let main = matches.allElementsBoundByAccessibilityElement.filter { $0.frame.minX > divider }
-                XCTAssertGreaterThanOrEqual(main.count, 2, message)
-                XCTAssertTrue(hint.isHittable && hint.frame.minX > divider, message)
-                if enterDraft {
-                    XCTAssertFalse(send.isEnabled, "Expected a fresh composer for \(message)")
-                    if !editor.hasFocus { editor.tap() }
-                    editor.typeText(draft)
-                }
+            }
+            @MainActor func check(_ message: String, draft: String) throws {
                 expectation(for: NSPredicate(format: "value ==[c] %@", draft), evaluatedWith: editor)
                 waitForExpectations(timeout: 5)
                 XCTAssertEqual(page.frame.maxY - settings.frame.maxY, margin, accuracy: 3, message)
-                let heading = try XCTUnwrap(main.min { $0.frame.midY < $1.frame.midY })
-                XCTAssertTrue(page.frame.contains(heading.frame) && heading.isHittable, message)
                 XCTAssertTrue(page.frame.contains(collapse.frame) && collapse.isHittable, message)
+
+                // A clipped message can remain in the accessibility tree above the heading.
+                let matches = page.staticTexts.matching(NSPredicate(format: "label ==[c] %@", message))
+                let main = matches.allElementsBoundByAccessibilityElement.filter { $0.frame.minX > divider }
+                XCTAssertEqual(main.count, 2, message)
+                let heading = try XCTUnwrap(main.min { $0.frame.minX < $1.frame.minX })
+                let body = try XCTUnwrap(main.max { $0.frame.minX < $1.frame.minX })
+                XCTAssertTrue(page.frame.contains(heading.frame) && heading.isHittable, message)
+                XCTAssertTrue(tabs.isHittable)
+                XCTAssertGreaterThanOrEqual(body.frame.minY, tabs.frame.maxY, message)
+                XCTAssertLessThanOrEqual(body.frame.maxY, hint.frame.minY, message)
+                XCTAssertTrue(page.frame.contains(body.frame) && body.isHittable, message)
+                XCTAssertTrue(hint.isHittable && hint.frame.minX > divider, message)
             }
-            for enterDraft in [true, false] {
-                try open(first, draft: "blueorchid", enterDraft: enterDraft)
-                try open(second, draft: "yellowrose", enterDraft: enterDraft)
+            let sessions = [(first, "blueorchid"), (second, "yellowrose")]
+            for (message, draft) in sessions {
+                try open(message)
+                XCTAssertFalse(send.isEnabled, "Expected a fresh composer for \(message)")
+                if !editor.hasFocus { editor.tap() }
+                editor.typeText(draft)
+                try check(message, draft: draft)
             }
+            for (message, draft) in sessions {
+                try open(message)
+                try check(message, draft: draft)
+            }
+
+            if keyboard.exists && keyboard.frame.height > 90 { hideDockedKeyboard(keyboard) }
+            checkWorkbenchTools(app, page: page)
+            XCTAssertFalse(keyboard.exists && keyboard.frame.height > 90)
+            try check(second, draft: "yellowrose")
         }
     }
 
@@ -438,59 +461,49 @@ final class AcceptanceUITests: XCTestCase {
     }
 
     func testWorkbenchSessionSearchWithDockedKeyboard() throws {
-        let device = XCUIDevice.shared
-        let orientation = device.orientation
-        defer {
-            if (orientation.isPortrait || orientation.isLandscape) && orientation != device.orientation {
-                device.orientation = orientation
+        try withLandscapeWorkbench { app, page in
+            let search = page.buttons["搜索会话"].firstMatch
+            // The existing session is the text below search, distinct from the New Session button.
+            let session = page.staticTexts["新会话"].firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            XCTAssertTrue(session.waitForExistence(timeout: 5))
+            XCTAssertTrue(session.isHittable)
+            XCTAssertGreaterThan(session.frame.minY, search.frame.maxY)
+            let iconWidth = search.frame.width
+            search.tap()
+
+            let keyboard = app.keyboards.firstMatch
+            let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
+            XCTAssertTrue(key.waitForExistence(timeout: 5))
+            XCTAssertTrue(key.isHittable)
+            XCTAssertGreaterThan(keyboard.frame.height, 90)
+            XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
+            let field = page.textFields["搜索会话名称"].firstMatch
+            XCTAssertTrue(field.isHittable)
+            XCTAssertGreaterThan(field.frame.width, iconWidth)
+            XCTAssertTrue(session.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                          "The current session must remain reachable while searching with the keyboard open")
+            XCTAssertGreaterThan(session.frame.minY, field.frame.maxY)
+            XCTAssertLessThanOrEqual(session.frame.maxY, keyboard.frame.minY)
+
+            let create = try newSessionButton(in: page)
+            let collapse = page.buttons["收起侧边栏"].firstMatch
+            let plugins = page.buttons["插件"].firstMatch
+            let settings = page.otherElements["设置"].firstMatch
+            for control in [create, collapse, plugins, settings] {
+                XCTAssertTrue(control.isHittable, control.label)
+                XCTAssertTrue(page.frame.contains(control.frame), control.label)
             }
+            XCTAssertFalse(create.frame.intersects(collapse.frame))
+            XCTAssertLessThanOrEqual(max(create.frame.maxY, collapse.frame.maxY), plugins.frame.minY)
+            XCTAssertLessThanOrEqual(session.frame.maxY, settings.frame.minY)
+
+            hideDockedKeyboard(keyboard)
+            XCTAssertTrue(key.waitForNonExistence(timeout: 5))
+            checkWorkbenchTools(app, page: page)
+            XCTAssertTrue(session.isHittable)
+            XCTAssertTrue(settings.isHittable)
         }
-        device.orientation = .landscapeLeft
-        let app = try isolated()
-        let page = workbench(app)
-        let search = page.buttons["搜索会话"].firstMatch
-        // The existing session is the text below search, distinct from the New Session button.
-        let session = page.staticTexts["新会话"].firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        XCTAssertTrue(session.waitForExistence(timeout: 5))
-        XCTAssertTrue(session.isHittable)
-        XCTAssertGreaterThan(session.frame.minY, search.frame.maxY)
-        let iconWidth = search.frame.width
-        search.tap()
-
-        let keyboard = app.keyboards.firstMatch
-        let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
-        XCTAssertTrue(key.waitForExistence(timeout: 5))
-        XCTAssertTrue(key.isHittable)
-        XCTAssertGreaterThan(keyboard.frame.height, 90)
-        XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
-        let field = page.textFields["搜索会话名称"].firstMatch
-        XCTAssertTrue(field.isHittable)
-        XCTAssertGreaterThan(field.frame.width, iconWidth)
-        XCTAssertTrue(session.wait(for: \.isHittable, toEqual: true, timeout: 5),
-                      "The current session must remain reachable while searching with the keyboard open")
-        XCTAssertGreaterThan(session.frame.minY, field.frame.maxY)
-        XCTAssertLessThanOrEqual(session.frame.maxY, keyboard.frame.minY)
-
-        // Taller windows also show a brand button above New Session with the same label.
-        let buttons = page.buttons.matching(NSPredicate(format: "label == '新建会话'"))
-        let create = try XCTUnwrap(buttons.allElementsBoundByAccessibilityElement.max { $0.frame.midY < $1.frame.midY })
-        let collapse = page.buttons["收起侧边栏"].firstMatch
-        let plugins = page.buttons["插件"].firstMatch
-        let settings = page.otherElements["设置"].firstMatch
-        for control in [create, collapse, plugins, settings] {
-            XCTAssertTrue(control.isHittable, control.label)
-            XCTAssertTrue(page.frame.contains(control.frame), control.label)
-        }
-        XCTAssertFalse(create.frame.intersects(collapse.frame))
-        XCTAssertLessThanOrEqual(max(create.frame.maxY, collapse.frame.maxY), plugins.frame.minY)
-        XCTAssertLessThanOrEqual(session.frame.maxY, settings.frame.minY)
-
-        hideDockedKeyboard(keyboard)
-        XCTAssertTrue(key.waitForNonExistence(timeout: 5))
-        checkWorkbenchTools(app, page: page)
-        XCTAssertTrue(session.isHittable)
-        XCTAssertTrue(settings.isHittable)
     }
 
     /// A pinch in a landscape simulator can type Backspace before undocking.

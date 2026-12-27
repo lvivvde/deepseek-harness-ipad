@@ -36,24 +36,28 @@ final class KeyboardLayoutTests: XCTestCase {
         XCTAssertEqual(keyboard.layout, .hidden)
     }
 
-    func testPinyinShortcutBarKeepsToolsAtTheSidesWhenItsReportedFrameMovesUp() {
-        for (width, height, bottomY, raisedY): (CGFloat, CGFloat, CGFloat, CGFloat) in [
-            (1376, 1032, 964, 845), (1032, 1376, 1308, 1239)
+    func testPinyinToolsClearTheFullBottomStripWhenItsReportedFrameMovesUp() {
+        for (width, height, raisedY, safeArea): (CGFloat, CGFloat, CGFloat, CGFloat) in [
+            (1376, 1032, 845, 20), (1032, 1376, 1239, 0)
         ] {
             let screen = CGRect(x: 0, y: 0, width: width, height: height)
             let full = CGRect(x: 0, y: height - 498, width: width, height: 498)
-            let bar = CGRect(x: 0, y: bottomY, width: width, height: 68.5)
+            let bar = CGRect(x: 0, y: height - 68.5, width: width, height: 68.5)
             let raised = CGRect(x: 0, y: raisedY, width: width, height: 69)
             var keyboard = KeyboardLayout.Tracker()
             keyboard.editorFocused = true
             keyboard.update(frame: full, in: screen)
-            keyboard.update(frame: bar, in: screen)
-            XCTAssertEqual(keyboard.layout, .shortcuts)
-            let sides = keyboard.layout.toolbar(width: width, editorFocused: true)
-            guard case .sides = sides else { return XCTFail("expected tools beside the shortcut bar") }
-            for _ in 0..<3 {
-                keyboard.update(frame: raised, in: screen)
-                XCTAssertEqual(keyboard.layout.toolbar(width: width, editorFocused: true), sides)
+            for _ in 0..<2 {
+                keyboard.update(frame: bar, in: screen, bottomSafeArea: safeArea)
+                XCTAssertEqual(keyboard.layout, .shortcuts)
+            }
+            for _ in 0..<4 {
+                keyboard.update(frame: raised, in: screen, bottomSafeArea: safeArea)
+                let tools = keyboard.layout.toolbar(width: width, editorFocused: true)
+                guard case .raised(let bottom) = tools else { return XCTFail("the strip intercepts even side taps") }
+                let toolsBottom = height - safeArea - bottom
+                XCTAssertLessThanOrEqual(toolsBottom, bar.minY)
+                XCTAssertGreaterThanOrEqual(toolsBottom, bar.minY - 5)
                 XCTAssertFalse(keyboard.layout.occupiesBottom)
             }
             keyboard.update(frame: full, in: screen)
@@ -73,15 +77,22 @@ final class KeyboardLayoutTests: XCTestCase {
             XCTAssertEqual(keyboard.layout, .floating, line: line)
             XCTAssertEqual(keyboard.layout.toolbar(width: mini.width, editorFocused: true), .standard, line: line)
         }
+        func liftShortcutBar(line: UInt = #line) {
+            keyboard.update(frame: bar, in: mini, bottomSafeArea: 20)
+            keyboard.update(frame: raised, in: mini, bottomSafeArea: 20)
+            let tools = keyboard.layout.toolbar(width: mini.width, editorFocused: true)
+            guard case .raised(let bottom) = tools else { return XCTFail("expected tools above the strip", line: line) }
+            XCTAssertTrue((49...54).contains(bottom), line: line)
+        }
 
         checkFloating(raised)
-        keyboard.update(frame: bar, in: mini)
-        keyboard.update(frame: raised, in: mini)
+        liftShortcutBar()
         keyboard.editorFocused = false
+        XCTAssertEqual(keyboard.layout, .hidden)
         keyboard.editorFocused = true
+        XCTAssertEqual(keyboard.layout, .hidden)
         checkFloating(raised)
-        keyboard.update(frame: bar, in: mini)
-        keyboard.update(frame: raised, in: mini)
+        liftShortcutBar()
         checkFloating(floating)
         checkFloating(.zero)
     }

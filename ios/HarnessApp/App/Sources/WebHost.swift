@@ -269,7 +269,8 @@ extension WebHost: UIScrollViewDelegate {
         guard didHide || frame != nil else { return }
         let localFrame = window.convert(frame ?? .zero, from: window.screen.coordinateSpace)
         let wasDocked = keyboard.layout == .docked
-        keyboard.update(frame: localFrame, in: window.bounds, didHide: didHide)
+        keyboard.update(frame: localFrame, in: window.bounds, didHide: didHide,
+                        bottomSafeArea: window.safeAreaInsets.bottom)
         let docked = keyboard.layout == .docked
         guard docked != wasDocked else { return }
         keys.setKeyboardVisible(docked)

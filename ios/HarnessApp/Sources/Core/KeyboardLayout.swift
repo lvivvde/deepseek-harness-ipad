@@ -1,7 +1,8 @@
 import CoreGraphics
 
-public enum KeyboardLayout: Sendable {
+public enum KeyboardLayout: Equatable, Sendable {
     case hidden, shortcuts, floating, docked
+    case liftedShortcuts(bottom: CGFloat)
     private static let shortcutHeight: CGFloat = 90
 
     public var occupiesBottom: Bool { self == .docked || self == .shortcuts }
@@ -13,6 +14,9 @@ public enum KeyboardLayout: Sendable {
     /// iPad can keep a centered shortcut strip over the focused editor's tools
     /// even when it reports an empty keyboard frame. Leave its center clear.
     public func toolbar(width: CGFloat, editorFocused: Bool) -> Toolbar {
+        if case .liftedShortcuts(let bottom) = self {
+            return editorFocused ? .raised(bottom: bottom) : .standard
+        }
         guard self == .shortcuts || (self == .hidden && editorFocused) else { return .standard }
         let side = ((width - 400) / 2).rounded(.down)
         // Five 44-point targets, 4-point gaps, and a margin at either edge.
@@ -45,6 +49,7 @@ public enum KeyboardLayout: Sendable {
                 if !editorFocused {
                     floatingWhileEditing = false
                     shortcutSize = nil
+                    if case .liftedShortcuts = reported { reported = .hidden }
                 }
             }
         }
@@ -53,15 +58,16 @@ public enum KeyboardLayout: Sendable {
         private var shortcutSize: CGSize?
         public var layout: KeyboardLayout { floatingWhileEditing ? .floating : reported }
 
-        public mutating func update(frame: CGRect, in window: CGRect, didHide: Bool = false) {
+        public mutating func update(frame: CGRect, in window: CGRect, didHide: Bool = false,
+                                    bottomSafeArea: CGFloat = 0) {
             let next = KeyboardLayout(frame: frame, in: window)
-            // With uncommitted Pinyin, iPad can move the reported strip up
-            // while the shortcuts stay at the bottom. Keep the center clear
-            // without reserving the space below the reported frame.
+            // With uncommitted Pinyin the reported frame can move up while a
+            // full-width touch region stays at the bottom. Clear the original
+            // strip with a small gap. SwiftUI already excludes the home indicator.
             if next == .floating, let shortcutSize,
                window.intersection(frame).width >= window.width - 1,
                abs(frame.width - shortcutSize.width) <= 1, abs(frame.height - shortcutSize.height) <= 1 {
-                reported = .hidden
+                reported = .liftedShortcuts(bottom: max(0, shortcutSize.height + 4 - bottomSafeArea))
                 return
             }
             shortcutSize = editorFocused && next == .shortcuts ? frame.size : nil

@@ -306,8 +306,9 @@ extension WebHost: UIScrollViewDelegate {
           if (!\(docked)) return;
           const style = document.createElement('style');
           style.id = id;
-          const sidebarHeader = 'div:has(> [data-shell-overlay]):not([data-sidebar-collapsed]) > :first-child '
-                              + '[data-window-drag]:has(> button + button):has(+ button)';
+          const sidebar = 'div:has(> [data-shell-overlay]):not([data-sidebar-collapsed]) > :first-child ';
+          const sidebarHeader = sidebar + '[data-window-drag]:has(> button + button):has(+ button)';
+          const searchHeader = sidebar + '[class$="_sectionHeader"]:has(input[class$="_searchInput"])';
           style.textContent = `
             /* Limit the scrollable text, leaving room for the header, controls
                and Send even when the keyboard and a warning share a short view. */
@@ -329,6 +330,11 @@ extension WebHost: UIScrollViewDelegate {
                 padding: 0;
               }
               ${sidebarHeader} + button { margin-inline-end: 38px; margin-bottom: 4px; }
+              /* Leave two full session rows above Settings. The normal
+                 bottom fade would obscure the second row's actions. */
+              ${searchHeader} { height: 30px; margin-block: 0; }
+              ${searchHeader} + [class$="_listArea"] [class$="_fade"] { display: none; }
+              ${searchHeader} + [class$="_listArea"] [class$="_list"] { padding-bottom: 4px; }
             }
           `;
           document.head.appendChild(style);

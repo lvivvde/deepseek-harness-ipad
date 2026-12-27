@@ -36,6 +36,56 @@ final class KeyboardLayoutTests: XCTestCase {
         XCTAssertEqual(keyboard.layout, .hidden)
     }
 
+    func testPinyinShortcutBarKeepsToolsAtTheSidesWhenItsReportedFrameMovesUp() {
+        for (width, height, bottomY, raisedY): (CGFloat, CGFloat, CGFloat, CGFloat) in [
+            (1376, 1032, 964, 845), (1032, 1376, 1308, 1239)
+        ] {
+            let screen = CGRect(x: 0, y: 0, width: width, height: height)
+            let full = CGRect(x: 0, y: height - 498, width: width, height: 498)
+            let bar = CGRect(x: 0, y: bottomY, width: width, height: 68.5)
+            let raised = CGRect(x: 0, y: raisedY, width: width, height: 69)
+            var keyboard = KeyboardLayout.Tracker()
+            keyboard.editorFocused = true
+            keyboard.update(frame: full, in: screen)
+            keyboard.update(frame: bar, in: screen)
+            XCTAssertEqual(keyboard.layout, .shortcuts)
+            let sides = keyboard.layout.toolbar(width: width, editorFocused: true)
+            guard case .sides = sides else { return XCTFail("expected tools beside the shortcut bar") }
+            for _ in 0..<3 {
+                keyboard.update(frame: raised, in: screen)
+                XCTAssertEqual(keyboard.layout.toolbar(width: width, editorFocused: true), sides)
+                XCTAssertFalse(keyboard.layout.occupiesBottom)
+            }
+            keyboard.update(frame: full, in: screen)
+            XCTAssertEqual(keyboard.layout, .docked)
+        }
+    }
+
+    func testDetachedFramesWithoutAContinuousShortcutBarDoNotSuggestShowingTheKeyboard() {
+        let mini = CGRect(x: 0, y: 0, width: 744, height: 1133)
+        let bar = CGRect(x: 0, y: 1064, width: 744, height: 69)
+        let raised = bar.offsetBy(dx: 0, dy: -69)
+        let floating = CGRect(x: 204, y: 620, width: 334, height: 350)
+        var keyboard = KeyboardLayout.Tracker()
+        keyboard.editorFocused = true
+        func checkFloating(_ frame: CGRect, line: UInt = #line) {
+            keyboard.update(frame: frame, in: mini)
+            XCTAssertEqual(keyboard.layout, .floating, line: line)
+            XCTAssertEqual(keyboard.layout.toolbar(width: mini.width, editorFocused: true), .standard, line: line)
+        }
+
+        checkFloating(raised)
+        keyboard.update(frame: bar, in: mini)
+        keyboard.update(frame: raised, in: mini)
+        keyboard.editorFocused = false
+        keyboard.editorFocused = true
+        checkFloating(raised)
+        keyboard.update(frame: bar, in: mini)
+        keyboard.update(frame: raised, in: mini)
+        checkFloating(floating)
+        checkFloating(.zero)
+    }
+
     func testNarrowWindowsRaiseToolsOnlyWhileThereCanBeAShortcutBar() {
         for width: CGFloat in [320, 640, 735] {
             for layout in [KeyboardLayout.hidden, .shortcuts] {

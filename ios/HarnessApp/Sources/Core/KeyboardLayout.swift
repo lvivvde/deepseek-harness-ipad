@@ -41,14 +41,30 @@ public enum KeyboardLayout: Sendable {
     public struct Tracker {
         public init() {}
         public var editorFocused = false {
-            didSet { if !editorFocused { floatingWhileEditing = false } }
+            didSet {
+                if !editorFocused {
+                    floatingWhileEditing = false
+                    shortcutSize = nil
+                }
+            }
         }
         private var reported = KeyboardLayout.hidden
         private var floatingWhileEditing = false
+        private var shortcutSize: CGSize?
         public var layout: KeyboardLayout { floatingWhileEditing ? .floating : reported }
 
         public mutating func update(frame: CGRect, in window: CGRect, didHide: Bool = false) {
             let next = KeyboardLayout(frame: frame, in: window)
+            // With uncommitted Pinyin, iPad can move the reported strip up
+            // while the shortcuts stay at the bottom. Keep the center clear
+            // without reserving the space below the reported frame.
+            if next == .floating, let shortcutSize,
+               window.intersection(frame).width >= window.width - 1,
+               abs(frame.width - shortcutSize.width) <= 1, abs(frame.height - shortcutSize.height) <= 1 {
+                reported = .hidden
+                return
+            }
+            shortcutSize = editorFocused && next == .shortcuts ? frame.size : nil
             if frame.height > 0 {
                 floatingWhileEditing = editorFocused && next == .floating && frame.height > KeyboardLayout.shortcutHeight
                     && (!didHide || floatingWhileEditing)

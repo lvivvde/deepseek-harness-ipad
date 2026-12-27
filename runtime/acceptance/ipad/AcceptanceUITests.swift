@@ -110,13 +110,16 @@ final class AcceptanceUITests: XCTestCase {
         return names
     }
 
-    private func checkWorkbenchTools(_ app: XCUIApplication, page: XCUIElement, avoiding controls: [XCUIElement] = []) {
+    private func checkWorkbenchTools(_ app: XCUIApplication, page: XCUIElement,
+                                     avoiding controls: [XCUIElement] = [], waitForTools: Bool = true) {
+        let obstacles = controls.map { $0.frame }
         for name in workbenchTools(in: app) {
             let tool = app.buttons[name].firstMatch
-            XCTAssertTrue(tool.waitForExistence(timeout: 5))
+            XCTAssertTrue(tool.exists || (waitForTools && tool.waitForExistence(timeout: 5)), name)
             XCTAssertTrue(tool.isHittable, name)
-            XCTAssertFalse(tool.frame.intersects(page.frame), "\(name) covers workbench content")
-            for control in controls { XCTAssertFalse(tool.frame.intersects(control.frame), name) }
+            let frame = tool.frame
+            XCTAssertFalse(frame.intersects(page.frame), "\(name) covers workbench content")
+            for obstacle in obstacles { XCTAssertFalse(frame.intersects(obstacle), name) }
         }
     }
 
@@ -223,35 +226,41 @@ final class AcceptanceUITests: XCTestCase {
         guard app.frame.height > app.frame.width, docked() else { throw XCTSkip("未能切到竖屏全键盘。") }
         device.orientation = .landscapeLeft
         guard app.frame.width > app.frame.height, docked() else { throw XCTSkip("未能恢复横屏全键盘。") }
-        hideDockedKeyboard(keyboard)
-        let settled = Date(timeIntervalSinceNow: 6)
-
         // A zero-height keyboard element can outlive its keys. Look for the system shortcut itself.
         let shortcut = elements.matching(NSPredicate(format: "label IN %@", ["Keyboard", "键盘", "拼"])).firstMatch
+        let hint = elements.matching(identifier: "native.keyboardHint").firstMatch
         func shortcutsOnly() -> Bool {
-            shortcut.exists && shortcut.frame.midY > app.frame.maxY - 104
-                && !shortcut.frame.isEmpty && shortcut.frame.width < 82 && shortcut.frame.height < 82
+            guard shortcut.exists else { return false }
+            let frame = shortcut.frame
+            return frame.midY > app.frame.maxY - 104 && !frame.isEmpty && frame.width < 82 && frame.height < 82
                 && !(keyboard.exists && keyboard.frame.height > 90) && !(key.exists && key.isHittable)
         }
-        guard shortcut.waitForExistence(timeout: 5), shortcutsOnly() else {
-            throw XCTSkip("收起全键盘后未复现仅保留系统快捷栏的状态。")
-        }
-        let hint = elements.matching(identifier: "native.keyboardHint").firstMatch
         func checkShortcuts() {
-            XCTAssertTrue(shortcutsOnly())
-            XCTAssertTrue(hint.waitForExistence(timeout: 5))
+            XCTAssertTrue(hint.exists)
             XCTAssertTrue(hint.label.contains("显示键盘"))
             XCTAssertTrue(!hint.frame.isEmpty && app.frame.contains(hint.frame))
             XCTAssertTrue(shortcut.isHittable)
             XCTAssertFalse(hint.frame.intersects(shortcut.frame))
-            checkWorkbenchTools(app, page: page, avoiding: [hint, shortcut])
+            checkWorkbenchTools(app, page: page, avoiding: [hint, shortcut], waitForTools: false)
         }
-        checkShortcuts()
-        Thread.sleep(until: settled)
-        checkShortcuts()
+        hideDockedKeyboard(keyboard)
+        let dismissed = ProcessInfo.processInfo.systemUptime
+        func elapsed() -> TimeInterval { ProcessInfo.processInfo.systemUptime - dismissed }
+        guard shortcutsOnly() || (shortcut.waitForExistence(timeout: 5) && shortcutsOnly()) else {
+            throw XCTSkip("收起全键盘后未复现仅保留系统快捷栏的状态。")
+        }
+        for second in [0, 1, 3, 6] {
+            let delay = Double(second) - elapsed()
+            if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+            if second > 0 { XCTAssertTrue(shortcutsOnly()) }
+            print("HARNESS_SAFE shortcut target_s", second, "sample_ms", Int(elapsed() * 1000))
+            checkShortcuts()
+        }
         XCTAssertTrue(editor.isHittable)
         editor.tap()
-        if !docked() { checkShortcuts() }
+        Thread.sleep(forTimeInterval: 1)
+        print("HARNESS_SAFE shortcut refocus_since_hide_ms", Int(elapsed() * 1000))
+        if shortcutsOnly() { checkShortcuts() } else { XCTAssertTrue(docked()) }
     }
     #endif
 

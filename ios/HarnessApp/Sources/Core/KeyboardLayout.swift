@@ -48,29 +48,29 @@ public enum KeyboardLayout: Equatable, Sendable {
             didSet {
                 if !editorFocused {
                     floatingWhileEditing = false
-                    shortcutSize = nil
+                    bottomStrip = nil
                     if case .liftedShortcuts = reported { reported = .hidden }
                 }
             }
         }
         private var reported = KeyboardLayout.hidden
         private var floatingWhileEditing = false
-        private var shortcutSize: CGSize?
+        private var bottomStrip: (size: CGSize, visibleHeight: CGFloat)?
         public var layout: KeyboardLayout { floatingWhileEditing ? .floating : reported }
 
         public mutating func update(frame: CGRect, in window: CGRect, didHide: Bool = false,
                                     bottomSafeArea: CGFloat = 0) {
             let next = KeyboardLayout(frame: frame, in: window)
             // With uncommitted Pinyin the reported frame can move up while a
-            // full-width touch region stays at the bottom. Clear the original
-            // strip with a small gap. SwiftUI already excludes the home indicator.
-            if next == .floating, let shortcutSize,
+            // full-width touch region stays at the bottom. Match the entire
+            // frame, but clear only the part visible in this window.
+            if next == .floating, let bottomStrip,
                window.intersection(frame).width >= window.width - 1,
-               abs(frame.width - shortcutSize.width) <= 1, abs(frame.height - shortcutSize.height) <= 1 {
-                reported = .liftedShortcuts(bottom: max(0, shortcutSize.height + 4 - bottomSafeArea))
+               abs(frame.width - bottomStrip.size.width) <= 1, abs(frame.height - bottomStrip.size.height) <= 1 {
+                reported = .liftedShortcuts(bottom: max(0, bottomStrip.visibleHeight + 4 - bottomSafeArea))
                 return
             }
-            shortcutSize = editorFocused && next == .shortcuts ? frame.size : nil
+            bottomStrip = editorFocused && next == .shortcuts ? (frame.size, window.intersection(frame).height) : nil
             if frame.height > 0 {
                 floatingWhileEditing = editorFocused && next == .floating && frame.height > KeyboardLayout.shortcutHeight
                     && (!didHide || floatingWhileEditing)

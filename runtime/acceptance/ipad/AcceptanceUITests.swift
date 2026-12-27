@@ -260,7 +260,19 @@ final class AcceptanceUITests: XCTestCase {
         editor.tap()
         Thread.sleep(forTimeInterval: 1)
         print("HARNESS_SAFE shortcut refocus_since_hide_ms", Int(elapsed() * 1000))
-        if shortcutsOnly() { checkShortcuts() } else { XCTAssertTrue(docked()) }
+        if shortcutsOnly() {
+            checkShortcuts()
+            let draft = app.textViews["native.draft"].firstMatch
+            let compose = app.buttons["native.compose"].firstMatch
+            XCTAssertFalse(draft.exists)
+            XCTAssertTrue(compose.isEnabled && compose.isHittable)
+            compose.tap()
+            XCTAssertTrue(draft.waitForExistence(timeout: 5))
+            print("HARNESS_SAFE shortcut refocus draft_opened")
+        } else {
+            XCTAssertTrue(docked())
+            print("HARNESS_SAFE shortcut refocus docked")
+        }
     }
     #endif
 

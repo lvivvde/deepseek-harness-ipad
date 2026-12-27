@@ -649,6 +649,35 @@ final class AcceptanceUITests: XCTestCase {
         print("HARNESS_SAFE:restored=true,transferred=true,backup=true")
     }
 
+    private func fillNewFile(_ filename: String, text: String, in app: XCUIApplication) {
+        let name = app.textFields["files.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText(filename)
+        XCTAssertEqual(name.value as? String, filename)
+
+        // Typing the name can hide and then reopen the software keyboard.
+        // Wait for the text area to stay put before tapping it once.
+        let editor = app.textViews["files.editor"]
+        var previous = CGRect.null
+        expectation(for: NSPredicate(format: "exists == true AND isHittable == true"), evaluatedWith: editor) {
+            let frame = editor.frame
+            defer { previous = frame }
+            return !frame.isEmpty && frame == previous
+        }
+        waitForExpectations(timeout: 5)
+        editor.tap()
+        editor.typeText(text)
+        XCTAssertEqual(editor.value as? String, text)
+    }
+
+    private func openFile(_ filename: String, in app: XCUIApplication) {
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", filename)).firstMatch
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5), filename)
+        row.tap()
+        XCTAssertTrue(app.textViews["files.editor"].waitForExistence(timeout: 5))
+    }
+
     func testNativeFiles() throws {
         let app = try isolated()
         let filename = "readme.md"
@@ -658,23 +687,12 @@ final class AcceptanceUITests: XCTestCase {
             XCTAssertTrue(app.buttons["files.new"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["files.import"].exists)
         }
-        func read() {
-            let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", filename)).firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 5))
-            row.tap()
-            XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        }
         browse()
         app.buttons["files.new"].tap()
-        let name = app.textFields["files.name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
-        name.tap()
-        name.typeText(filename)
-        editor.tap()
-        editor.typeText("hello")
+        fillNewFile(filename, text: "hello", in: app)
         app.buttons["files.save"].tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
-        read()
+        openFile(filename, in: app)
         XCTAssertEqual(editor.value as? String, "hello")
         editor.tap()
         editor.typeText(" world")
@@ -692,7 +710,7 @@ final class AcceptanceUITests: XCTestCase {
         XCTAssertTrue(dismissed)
         launch(app)
         browse()
-        read()
+        openFile(filename, in: app)
         XCTAssertTrue(app.buttons["files.export"].exists)
         XCTAssertEqual(editor.value as? String, updated)
         print("HARNESS_SAFE:filesCreated=true,saved=true,reopened=true")
@@ -760,12 +778,8 @@ final class AcceptanceUITests: XCTestCase {
         }
         tap("native.files")
         tap("files.new")
-        let field = app.textFields["files.name"]
         let editor = app.textViews["files.editor"]
-        field.tap()
-        field.typeText("saved.txt")
-        editor.tap()
-        editor.typeText("draft version")
+        fillNewFile("saved.txt", text: "draft version", in: app)
         tap("files.save")
         XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
         tap("files.backups")
@@ -787,10 +801,7 @@ final class AcceptanceUITests: XCTestCase {
         let active = app.buttons["files.project"].firstMatch
         XCTAssertTrue(active.waitForExistence(timeout: 10))
         XCTAssertTrue(active.label.contains(newName))
-        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'saved.txt'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        row.tap()
-        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        openFile("saved.txt", in: app)
         XCTAssertEqual(editor.value as? String, "draft version")
     }
 

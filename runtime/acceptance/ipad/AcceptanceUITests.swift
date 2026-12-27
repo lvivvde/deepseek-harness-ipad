@@ -123,6 +123,16 @@ final class AcceptanceUITests: XCTestCase {
         }
     }
 
+    // A keyboard element can survive at zero height, or expose only shortcuts.
+    @discardableResult
+    private func checkDockedKeyboard(_ keyboard: XCUIElement, in app: XCUIApplication) -> XCUIElement {
+        let letter = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
+        XCTAssertTrue(letter.wait(for: \.isHittable, toEqual: true, timeout: 5), "Expected a visible letter key")
+        XCTAssertGreaterThan(keyboard.frame.height, 90)
+        XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
+        return letter
+    }
+
     /// Use the on-screen keyboard. typeText simulates hardware input and can hide it.
     func testWorkbenchDockedKeyboard() throws {
         let device = XCUIDevice.shared
@@ -144,11 +154,7 @@ final class AcceptanceUITests: XCTestCase {
         let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
         let hint = app.staticTexts["native.keyboardHint"].firstMatch
         func checkDocked() {
-            // A keyboard element can survive at zero height, or expose only shortcuts.
-            XCTAssertTrue(key.waitForExistence(timeout: 5), "Expected a full keyboard, not just the shortcut bar")
-            XCTAssertTrue(key.isHittable)
-            XCTAssertGreaterThan(keyboard.frame.height, 90)
-            XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
+            checkDockedKeyboard(keyboard, in: app)
             XCTAssertFalse(hint.exists)
             XCTAssertTrue(editor.isHittable)
         }
@@ -387,28 +393,24 @@ final class AcceptanceUITests: XCTestCase {
             // Two sessions must fit above Settings even in the short landscape window.
             editor.tap()
             let keyboard = app.keyboards.firstMatch
-            XCTAssertTrue(keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
-                .wait(for: \.isHittable, toEqual: true, timeout: 5))
-            XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
+            checkDockedKeyboard(keyboard, in: app)
             for message in [first, second] {
                 let title = try sidebarTitle(message, in: page, before: divider)
                 try checkRowActions(["会话“\(title.label)”的操作", "归档会话", "置顶会话"], after: title, in: page)
             }
 
             let tabs = page.descendants(matching: .any).matching(NSPredicate(format: "label == '轨迹'")).firstMatch
-            @MainActor func open(_ message: String) throws {
-                try sidebarTitle(message, in: page, before: divider).tap()
-                let matches = page.staticTexts.matching(NSPredicate(format: "label ==[c] %@", message))
-                XCTAssertTrue(matches.element(boundBy: 2).waitForExistence(timeout: 5), message)
-            }
-            @MainActor func check(_ message: String, draft: String) throws {
+            @MainActor func checkDraft(_ draft: String) {
                 expectation(for: NSPredicate(format: "value ==[c] %@", draft), evaluatedWith: editor)
                 waitForExpectations(timeout: 5)
+            }
+            @MainActor func checkTranscript(_ message: String) throws {
+                let matches = page.staticTexts.matching(NSPredicate(format: "label ==[c] %@", message))
+                XCTAssertTrue(matches.element(boundBy: 2).waitForExistence(timeout: 5), message)
                 XCTAssertEqual(page.frame.maxY - settings.frame.maxY, margin, accuracy: 3, message)
                 XCTAssertTrue(page.frame.contains(collapse.frame) && collapse.isHittable, message)
 
                 // A clipped message can remain in the accessibility tree above the heading.
-                let matches = page.staticTexts.matching(NSPredicate(format: "label ==[c] %@", message))
                 let main = matches.allElementsBoundByAccessibilityElement.filter { $0.frame.minX > divider }
                 XCTAssertEqual(main.count, 2, message)
                 let heading = try XCTUnwrap(main.min { $0.frame.minX < $1.frame.minX })
@@ -420,23 +422,34 @@ final class AcceptanceUITests: XCTestCase {
                 XCTAssertTrue(page.frame.contains(body.frame) && body.isHittable, message)
                 XCTAssertTrue(hint.isHittable && hint.frame.minX > divider, message)
             }
+            @MainActor func open(_ message: String) throws {
+                try sidebarTitle(message, in: page, before: divider).tap()
+                checkDockedKeyboard(keyboard, in: app)
+                try checkTranscript(message)
+            }
+
             let sessions = [(first, "blueorchid"), (second, "yellowrose")]
             for (message, draft) in sessions {
                 try open(message)
                 XCTAssertFalse(send.isEnabled, "Expected a fresh composer for \(message)")
                 if !editor.hasFocus { editor.tap() }
                 editor.typeText(draft)
-                try check(message, draft: draft)
+                checkDraft(draft)
+                checkDockedKeyboard(keyboard, in: app)
+                try checkTranscript(message)
             }
             for (message, draft) in sessions {
                 try open(message)
-                try check(message, draft: draft)
+                checkDraft(draft)
             }
 
-            if keyboard.exists && keyboard.frame.height > 90 { hideDockedKeyboard(keyboard) }
+            let (current, draft) = try XCTUnwrap(sessions.last)
+            checkDockedKeyboard(keyboard, in: app)
+            hideDockedKeyboard(keyboard)
             checkWorkbenchTools(app, page: page)
             XCTAssertFalse(keyboard.exists && keyboard.frame.height > 90)
-            try check(second, draft: "yellowrose")
+            checkDraft(draft)
+            try checkTranscript(current)
         }
     }
 
@@ -473,11 +486,7 @@ final class AcceptanceUITests: XCTestCase {
             search.tap()
 
             let keyboard = app.keyboards.firstMatch
-            let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
-            XCTAssertTrue(key.waitForExistence(timeout: 5))
-            XCTAssertTrue(key.isHittable)
-            XCTAssertGreaterThan(keyboard.frame.height, 90)
-            XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
+            let key = checkDockedKeyboard(keyboard, in: app)
             let field = page.textFields["搜索会话名称"].firstMatch
             XCTAssertTrue(field.isHittable)
             XCTAssertGreaterThan(field.frame.width, iconWidth)

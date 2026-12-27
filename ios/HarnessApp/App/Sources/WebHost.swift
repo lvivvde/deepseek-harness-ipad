@@ -347,9 +347,17 @@ extension WebHost: UIScrollViewDelegate {
     // the bottom inset may already be zero while a docked keyboard is visible.
     // Leave the editor, history and terminal to scroll independently.
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard keyboard.layout == .docked || scrollView.adjustedContentInset.bottom > 0,
-              scrollView.contentOffset.y > 0,
+        guard scrollView.contentOffset.y > 0,
               scrollView.zoomScale == 1, !scrollView.isZooming else { return }
+        let inset = scrollView.adjustedContentInset
+        if keyboard.layout != .docked && inset.bottom <= 0 {
+            // A delayed caret pan can outlive the keyboard inset. Only undo it
+            // on a fitted page while the editor still owns focus.
+            guard keyboard.editorFocused, keyboard.layout != .floating,
+                  !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating,
+                  inset.top == 0, scrollView.contentSize.height > 0,
+                  scrollView.contentSize.height <= scrollView.bounds.height + 1 else { return }
+        }
         scrollView.contentOffset.y = 0
     }
 }

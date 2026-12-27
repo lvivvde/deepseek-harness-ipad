@@ -15,7 +15,7 @@
 
 [Beta 4](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.4) 使用标签 `v1.1.0-beta.4`，构建号 5。[PR #79](https://github.com/lvivvde/deepseek-harness-ipad/pull/79) 的合并范围为 `codex/workbench-recovery` 自 Beta 3 以来的启动、键盘、布局、网络、Linux、草稿和工作区改进，以及对应测试与分发材料。下载[同版 IPA、项目源码和校验和](../../runtime/release/README.md#校验安装文件)，重建时使用 448 MiB 系统盘和 31 项工作台适配。
 
-干净回归通过 399 项，默认跳过 2 项联网检查。CI 的原生 Git 差分测试使用发行源码清单里的 Git 2.54.0，详见[复现步骤](../development.md)。已验证 Mac 和 iPad 构建、未签名包解包、143 个工作台和 Linux 文件、732 条声明及四份依赖归档。详见[发行包核对](../validation/parallel-optimization.md#beta-4-发行包核对)。本次发布未在真机安装构建号 5。原 App、草稿和独立测试版保留，后续优先在 iPad Pro 对照拼音转屏、外接键盘、辅助功能和第二种网络，另测已有数据升级。此前的独立测试版清理授权已用完，不覆盖安装。
+干净回归通过 399 项，默认跳过 2 项联网检查。CI 的原生 Git 差分测试使用发行源码清单里的 Git 2.54.0，详见[复现步骤](../development.md)。网关模拟服务器改为等待监听器关闭，连续 15 轮网关测试均通过。已验证 Mac 和 iPad 构建、未签名包解包、143 个工作台和 Linux 文件、732 条声明及四份依赖归档。详见[发行包核对](../validation/parallel-optimization.md#beta-4-发行包核对)。本次发布未在真机安装构建号 5。原 App、草稿和独立测试版保留，后续优先在 iPad Pro 对照拼音转屏、外接键盘、辅助功能和第二种网络，另测已有数据升级。此前的独立测试版清理授权已用完，不覆盖安装。
 
 ### 2026-12-27 · 并行优化和独立真机验证
 

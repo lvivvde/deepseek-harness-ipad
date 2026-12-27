@@ -11,11 +11,11 @@ final class FaultServer: @unchecked Sendable {
     }
 
     let port: UInt16
-    private let listener: Int32
+    private let listener: DispatchSourceRead
+    private let listenerClosed = DispatchGroup()
     private let script: @Sendable (FaultConnection) -> Void
     private let lock = NSLock()
     private var captured: [Request] = []
-    private var stopped = false
 
     init(_ script: @escaping @Sendable (FaultConnection) -> Void) throws {
         self.script = script
@@ -36,32 +36,43 @@ final class FaultServer: @unchecked Sendable {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
         }
         port = UInt16(bigEndian: address.sin_port)
-        listener = fd
-        Thread.detachNewThread { [self] in acceptLoop() }
+        guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { close(fd); throw POSIXError(.EIO) }
+        listener = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .global())
+        listenerClosed.enter()
+        listener.setEventHandler { [weak self] in self?.acceptClient(on: fd) }
+        // A detached accept loop could start after close and accept on the next test's reused fd.
+        // Dispatch runs this only once all accept handlers have returned.
+        listener.setCancelHandler { [listenerClosed] in
+            close(fd)
+            listenerClosed.leave()
+        }
+        listener.activate()
     }
+
+    deinit { listener.cancel() }
 
     var url: URL { URL(string: "http://127.0.0.1:\(port)/anthropic/v1/messages")! }
 
     var requests: [Request] { lock.lock(); defer { lock.unlock() }; return captured }
 
     func stop() {
-        lock.lock(); stopped = true; lock.unlock()
-        shutdown(listener, SHUT_RDWR); close(listener)
+        listener.cancel()
+        listenerClosed.wait()
     }
 
-    private func acceptLoop() {
-        while true {
-            let client = accept(listener, nil, nil)
-            if client < 0 { lock.lock(); let done = stopped; lock.unlock(); if done { return }; continue }
-            var on: Int32 = 1
-            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-            Thread.detachNewThread { [self] in
-                guard let request = FaultConnection.readRequest(client) else { close(client); return }
-                lock.lock(); captured.append(request); lock.unlock()
-                let connection = FaultConnection(fd: client, request: request)
-                script(connection)
-                connection.close()
-            }
+    private func acceptClient(on fd: Int32) {
+        let client = accept(fd, nil, nil)
+        guard client >= 0 else { return }
+        // Accepted sockets can inherit O_NONBLOCK. The per-connection script uses blocking I/O.
+        guard fcntl(client, F_SETFL, 0) == 0 else { close(client); return }
+        var on: Int32 = 1
+        setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        Thread.detachNewThread { [self] in
+            guard let request = FaultConnection.readRequest(client) else { close(client); return }
+            lock.lock(); captured.append(request); lock.unlock()
+            let connection = FaultConnection(fd: client, request: request)
+            script(connection)
+            connection.close()
         }
     }
 }

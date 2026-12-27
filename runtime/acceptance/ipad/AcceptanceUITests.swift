@@ -305,6 +305,48 @@ final class AcceptanceUITests: XCTestCase {
         XCTAssertEqual(draft.value as? String, "editing")
     }
 
+    /// A locally refused message gives us a real history row without a key or network call.
+    func testWorkbenchHistoryOpensOnFirstTap() throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer {
+            if (original.isPortrait || original.isLandscape) && original != device.orientation {
+                device.orientation = original
+            }
+        }
+        device.orientation = .landscapeLeft
+        let app = try isolated()
+        let page = workbench(app)
+        let message = "amberpine"
+        let editor = page.textViews.firstMatch
+        editor.tap()
+        editor.typeText(message)
+        let send = page.buttons["发送消息"].firstMatch
+        enabled(send)
+        send.tap()
+        let hint = page.staticTexts.matching(NSPredicate(format: "label CONTAINS '设置 → 模型'")).firstMatch
+        XCTAssertTrue(hint.waitForExistence(timeout: 10))
+
+        let create = page.buttons.matching(NSPredicate(format: "label == '新建会话'"))
+        try XCTUnwrap(create.allElementsBoundByAccessibilityElement.max { $0.frame.midY < $1.frame.midY }).tap()
+        let later = page.buttons["稍后配置"].firstMatch
+        if later.waitForExistence(timeout: 3) { later.tap() }
+        XCTAssertTrue(page.staticTexts["新会话"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(hint.exists)
+        let matches = page.staticTexts.matching(NSPredicate(format: "label ==[c] %@", message))
+        let row = matches.firstMatch
+        let divider = page.buttons["收起侧边栏"].firstMatch.frame.maxX
+        XCTAssertTrue(row.isHittable)
+        XCTAssertLessThan(row.frame.maxX, divider)
+        row.tap()
+
+        // Check the transcript and its local error in the main pane.
+        XCTAssertTrue(hint.waitForExistence(timeout: 5), "A single tap must reopen the conversation")
+        XCTAssertTrue(hint.isHittable && hint.frame.minX > divider)
+        let main = matches.allElementsBoundByAccessibilityElement.filter { $0.frame.minX > divider }
+        XCTAssertGreaterThanOrEqual(main.count, 2, "Expected the history title and original message in the main pane")
+    }
+
     func testWorkbenchSessionSearchWithDockedKeyboard() throws {
         let device = XCUIDevice.shared
         let orientation = device.orientation

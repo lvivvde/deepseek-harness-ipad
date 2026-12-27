@@ -128,8 +128,11 @@ final class AcceptanceUITests: XCTestCase {
     private func checkDockedKeyboard(_ keyboard: XCUIElement, in app: XCUIApplication) -> XCUIElement {
         let letter = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
         XCTAssertTrue(letter.wait(for: \.isHittable, toEqual: true, timeout: 5), "Expected a visible letter key")
-        XCTAssertGreaterThan(keyboard.frame.height, 90)
-        XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
+        let keys = keyboard.frame, window = app.frame
+        XCTAssertGreaterThan(keys.height, 90)
+        XCTAssertEqual(keys.width, window.width, accuracy: 1)
+        // The docked key area ends 3 pt above the window edge in both orientations.
+        XCTAssertEqual(keys.maxY, window.maxY, accuracy: 3)
         return letter
     }
 
@@ -151,22 +154,22 @@ final class AcceptanceUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         let margin = page.frame.maxY - settings.frame.maxY
         let keyboard = app.keyboards.firstMatch
-        let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
         let hint = app.staticTexts["native.keyboardHint"].firstMatch
-        func checkDocked() {
-            checkDockedKeyboard(keyboard, in: app)
+        @discardableResult func checkDocked() -> XCUIElement {
+            let key = checkDockedKeyboard(keyboard, in: app)
             XCTAssertFalse(hint.exists)
             XCTAssertTrue(editor.isHittable)
+            return key
         }
-        func typeLetter() {
+        func typeLetter(_ key: XCUIElement) {
             let previous = editor.value as? String
             key.tap()
             let entered = editor.value as? String
             XCTAssertNotEqual(entered, previous)
             XCTAssertTrue(entered?.lowercased().contains("a") == true)
         }
-        func checkLayout() {
-            checkDocked()
+        @discardableResult func checkLayout() -> XCUIElement {
+            let key = checkDocked()
             XCTAssertTrue(page.frame.contains(editor.frame))
             XCTAssertLessThanOrEqual(page.frame.maxY, keyboard.frame.minY + 1)
             XCTAssertEqual(page.frame.maxY - settings.frame.maxY, margin, accuracy: 3)
@@ -179,12 +182,12 @@ final class AcceptanceUITests: XCTestCase {
                     XCTAssertFalse(tool.frame.intersects(send.frame), "\(name) covers Send")
                 }
             }
+            return key
         }
         checkWorkbenchTools(app, page: page)
         XCTAssertFalse(hint.exists)
         editor.tap()
-        checkLayout()
-        typeLetter()
+        typeLetter(checkLayout())
         checkLayout()
         device.orientation = .portrait
         checkDocked()
@@ -195,8 +198,7 @@ final class AcceptanceUITests: XCTestCase {
         XCTAssertFalse(keyboard.exists && keyboard.frame.height > 90)
         // A single tap must bring back a usable keyboard without a recovery gesture.
         editor.tap()
-        checkLayout()
-        typeLetter()
+        typeLetter(checkLayout())
     }
 
     #if !targetEnvironment(simulator)
@@ -422,10 +424,11 @@ final class AcceptanceUITests: XCTestCase {
                 XCTAssertTrue(page.frame.contains(body.frame) && body.isHittable, message)
                 XCTAssertTrue(hint.isHittable && hint.frame.minX > divider, message)
             }
-            @MainActor func open(_ message: String) throws {
+            @MainActor func open(_ message: String, restoring draft: String? = nil) throws {
                 try sidebarTitle(message, in: page, before: divider).tap()
-                checkDockedKeyboard(keyboard, in: app)
                 try checkTranscript(message)
+                if let draft { checkDraft(draft) }
+                checkDockedKeyboard(keyboard, in: app)
             }
 
             let sessions = [(first, "blueorchid"), (second, "yellowrose")]
@@ -435,16 +438,14 @@ final class AcceptanceUITests: XCTestCase {
                 if !editor.hasFocus { editor.tap() }
                 editor.typeText(draft)
                 checkDraft(draft)
-                checkDockedKeyboard(keyboard, in: app)
                 try checkTranscript(message)
+                checkDockedKeyboard(keyboard, in: app)
             }
             for (message, draft) in sessions {
-                try open(message)
-                checkDraft(draft)
+                try open(message, restoring: draft)
             }
 
             let (current, draft) = try XCTUnwrap(sessions.last)
-            checkDockedKeyboard(keyboard, in: app)
             hideDockedKeyboard(keyboard)
             checkWorkbenchTools(app, page: page)
             XCTAssertFalse(keyboard.exists && keyboard.frame.height > 90)

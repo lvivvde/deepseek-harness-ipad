@@ -1,7 +1,7 @@
 /// Named places where a durable write can be interrupted. The crash probe kills the process at one
 /// of them; tests throw an injected error (ENOSPC) at one of them. Production code passes no hook.
 public struct FaultPoint: Hashable, CustomStringConvertible {
-    public enum Site: String, CaseIterable { case workspace, draft, checkpoint, snapshot, journal }
+    public enum Site: String, CaseIterable { case workspace, draft, checkpoint, snapshot, journal, archive }
     /// `afterCommit` exists only for workspace writes: the journal committed, the writer not yet answered.
     public enum Stage: String, CaseIterable { case beforeTemp, halfWritten, beforeSync, beforeRename, afterRename, afterCommit }
 

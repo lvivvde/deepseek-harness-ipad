@@ -72,6 +72,35 @@ class ClientBridgeTests(unittest.TestCase):
             assert.equal(window.harnessStickyControl, false);
         """)
 
+    def test_terminal_bridge_reports_editor_focus_without_reading_text(self):
+        self.run_terminal("""
+            const editor = (editable, textField) => ({
+                closest: () => null, isContentEditable: editable, matches: () => textField,
+                get value() { assert.fail('read input value'); },
+                get textContent() { assert.fail('read editor text'); }
+            });
+            document.activeElement = editor(true, false);
+            listeners.focusin();
+            assert.equal(states.at(-1).editing, true);
+            listeners.compositionstart();
+            assert.equal(states.at(-1).composing, true);
+            assert.equal(states.at(-1).editing, true);
+            listeners.compositionend({data: '中', target: document.activeElement});
+            assert.equal(states.at(-1).composing, false);
+            document.activeElement = editor(false, true);
+            listeners.focusin();
+            assert.equal(states.at(-1).editing, true);
+            document.activeElement = editor(false, false);
+            listeners.focusout();
+            process.once('beforeExit', () => {
+                assert.equal(states.at(-1).editing, false);
+                for (const state of states) {
+                    assert.equal(state.focused, false);
+                    assert.ok(Object.values(state).every(value => typeof value === 'boolean'));
+                }
+            });
+        """)
+
     def test_terminal_auxiliary_input_preserves_ime_and_uses_actual_model_input(self):
         self.run_terminal("""
             window.harnessStickyControl = true;

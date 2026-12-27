@@ -61,8 +61,8 @@ public final class EmbeddedMachine: GuestMachine, @unchecked Sendable {
         started = true
         control = qmp.0
         let drains = DispatchGroup()
-        Self.drain(serial.0, to: configuration.logs + "/serial-private.log", drains)
-        Self.drain(qmp.0, to: configuration.logs + "/qmp-private.log", drains)
+        let serialLog = Self.drain(serial.0, to: configuration.logs + "/serial-private.log", drains)
+        let qmpLog = Self.drain(qmp.0, to: configuration.logs + "/qmp-private.log", drains)
         let arguments = ["qemu-aarch64-softmmu", "-L", configuration.firmware]
             + GuestArguments.machine(inputs: configuration.inputs, initrd: initrd, workspace: workspace, port: port, preview: previewPort ?? 0,
                                      serial: "socket,id=serial,fd=\(serial.1)")
@@ -72,8 +72,8 @@ public final class EmbeddedMachine: GuestMachine, @unchecked Sendable {
             lock.lock(); ended = true; control = -1; lock.unlock()
             // QEMU owns its ends once it runs; one that never ran leaves them here.
             if status < 0 { close(serial.1); close(qmp.1) }
-            // QEMU no longer writes (or never started): end the drains, then close this side of both pairs.
-            shutdown(serial.0, SHUT_RDWR); shutdown(qmp.0, SHUT_RDWR)
+            // Finish queued output before closing our sockets, without waiting for peer EOF.
+            serialLog.cancel(); qmpLog.cancel()
             drains.wait()
             close(serial.0); close(qmp.0)
             onExit?(status)
@@ -91,22 +91,44 @@ public final class EmbeddedMachine: GuestMachine, @unchecked Sendable {
         _ = request.withCString { write(control, $0, strlen($0)) }
     }
 
-    /// Copies one socket's output to a private log until it ends. The machine closes the socket afterwards.
-    private static func drain(_ fd: Int32, to path: String, _ group: DispatchGroup) {
+    private static func drain(_ fd: Int32, to path: String, _ group: DispatchGroup) -> DispatchSourceRead {
         FileManager.default.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600])
         let log = FileHandle(forWritingAtPath: path)
+        let reader = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .global(qos: .utility))
         group.enter()
-        let thread = Thread {
-            var buffer = [UInt8](repeating: 0, count: 8192)
-            while true {
-                let count = read(fd, &buffer, buffer.count)
-                if count <= 0 { break }
-                try? log?.write(contentsOf: Data(buffer[..<count]))
-            }
+        reader.setEventHandler {
+            if !copyPending(fd, to: log) { reader.cancel() }
+        }
+        reader.setCancelHandler {
+            // Runs after any in-flight handler, even if the engine returned before the first event.
+            _ = copyPending(fd, to: log)
             try? log?.close()
             group.leave()
         }
-        thread.start()
+        reader.activate()
+        return reader
+    }
+
+    /// Read one snapshot so a lingering writer cannot prolong shutdown. Probe an empty socket for EOF.
+    private static func copyPending(_ fd: Int32, to log: FileHandle?) -> Bool {
+        var pending: Int32 = 0
+        var size = socklen_t(MemoryLayout.size(ofValue: pending))
+        while getsockopt(fd, SOL_SOCKET, SO_NREAD, &pending, &size) < 0 {
+            if errno != EINTR { return false }
+        }
+        var remaining = max(1, Int(pending))
+        var buffer = [UInt8](repeating: 0, count: 8192)
+        while remaining > 0 {
+            let count = recv(fd, &buffer, min(buffer.count, remaining), MSG_DONTWAIT)
+            if count < 0 {
+                if errno == EINTR { continue }
+                return errno == EAGAIN || errno == EWOULDBLOCK
+            }
+            if count == 0 { return false }
+            try? log?.write(contentsOf: Data(buffer[..<count]))
+            remaining -= count
+        }
+        return true
     }
 
     private static func socketPair() -> (Int32, Int32)? {

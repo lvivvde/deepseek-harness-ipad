@@ -20,6 +20,81 @@ final class WorkspaceStoreTests: XCTestCase {
     func store() throws -> WorkspaceStore { try WorkspaceStore(workspace: workspace, state: state) }
     func p(_ text: String) -> RelativePath { RelativePath(text) }
 
+    func testFileAndSymlinkVersionsStayCompatibleAcrossReopen() throws {
+        try put("src/app.js", "abc")
+        XCTAssertEqual(chmod(workspace + "/src/app.js", 0o640), 0)
+        XCTAssertEqual(symlink("src/app.js", workspace + "/link"), 0)
+
+        // Existing workspaces and pending drafts use these exact version tokens.
+        let file = "0:F:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad:640"
+        let link = "0:L:7372632f6170702e6a73"
+        for _ in 0..<2 {
+            let opened = try store()
+            XCTAssertEqual(opened.version(p("src/app.js")), file)
+            XCTAssertEqual(opened.version(p("link")), link)
+            XCTAssertEqual(opened.recovery.externalChanges, [])
+        }
+    }
+
+    func testReopenFindsSameSizeChangesAcrossPackagesAndQuarantinesOnlyTemporaries() throws {
+        let manager = FileManager.default
+        let stamp = Date(timeIntervalSince1970: 1_700_000_000)
+        let packages = (0..<32).map { "modules/pkg-\($0)" }
+        let unchangedPrefix = String(repeating: "x", count: 65_536)
+        func writePackage(_ name: String, _ text: String) throws {
+            let file = name + "/index.js"
+            try put(file, unchangedPrefix + text)
+            try manager.setAttributes([.modificationDate: stamp], ofItemAtPath: workspace + "/" + file)
+        }
+        for name in packages {
+            try manager.createDirectory(atPath: workspace + "/" + name, withIntermediateDirectories: true)
+            try writePackage(name, "old")
+        }
+        for index in 0..<24 { try put("root-\(index).js", "old") }
+        let original = try store()
+        XCTAssertEqual(original.generation, 0)
+        for name in packages { XCTAssertNotNil(original.version(p(name + "/index.js"))) }
+
+        for index in [2, 14, 28] { try writePackage(packages[index], "new") }
+        try put("root-23.js", "new")
+        try put(packages[0] + "/.dsh-tmp-left", "interrupted")
+        try put(packages[31] + "/.dsh-tmp-right", "interrupted")
+        let reopened = try store()
+        XCTAssertEqual(reopened.generation, 1)
+        XCTAssertEqual(reopened.recovery.externalChanges, [
+            p("modules/pkg-14/index.js"), p("modules/pkg-2/index.js"), p("modules/pkg-28/index.js"), p("root-23.js")
+        ])
+        XCTAssertEqual(reopened.recovery.quarantined.count, 2)
+        XCTAssertEqual(try reopened.audit(), [])
+        XCTAssertTrue(try store().recovery.externalChanges.isEmpty)
+    }
+
+    func testReopenDetectsExternalChangesWithAndWithoutNestedTemporaryFiles() throws {
+        for withTemporary in [false, true] {
+            let before = try store()
+            let old = before.generation
+            let names = ["notes.md", "src/app.js", "src/extra.txt"]
+            try put("notes.md", withTemporary ? "changed-again" : "changed")
+            try put("src/app.js", withTemporary ? "again" : "new")
+            if withTemporary {
+                try FileManager.default.removeItem(atPath: workspace + "/src/extra.txt")
+                try put("src/.dsh-tmp-interrupted", "not project content")
+            } else {
+                try put("src/extra.txt", "another file")
+            }
+            let reopened = try store()
+            XCTAssertEqual(reopened.recovery.externalChanges, names.map(p))
+            XCTAssertEqual(reopened.generation, old + 1)
+            XCTAssertEqual(reopened.recovery.quarantined.count, withTemporary ? 1 : 0)
+            XCTAssertNil(disk("src/.dsh-tmp-interrupted"))
+            XCTAssertEqual(try reopened.audit(), [])
+            let again = try store()
+            XCTAssertTrue(again.recovery.externalChanges.isEmpty)
+            XCTAssertTrue(again.recovery.quarantined.isEmpty)
+            XCTAssertEqual(again.generation, old + 1)
+        }
+    }
+
     func testNativeWriteIsDurableAcrossReopen() throws {
         let first = try store()
         guard case .read(let text, let version) = try first.nativeRead(p("notes.md")) else { return XCTFail("read") }

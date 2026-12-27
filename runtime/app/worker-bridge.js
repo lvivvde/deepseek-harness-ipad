@@ -793,6 +793,25 @@ function candidateSharp(input) {
 
 // MARK: WebFetch (one anonymous hop at a time, independent of model and Linux)
 
+// The provider wraps native transport failures in WEB_PROVIDER_ERROR. Retain
+// the fixed cause in the message without adding a URL, address or request data.
+const candidateWebHints = new Map([
+  ['WEB_DNS_FAILED', '无法解析域名，请检查网络和 DNS。'],
+  ['WEB_BLOCKED_URL', '网页地址未通过公网地址检查，已停止连接。'],
+  ['WEB_NETWORK_UNAVAILABLE', '网络不可用，请检查当前连接。'],
+  ['WEB_CONNECT_FAILED', '无法连接到网站，请检查网络。'],
+  ['WEB_TLS_FAILED', 'TLS 握手失败，未能建立可信的 HTTPS 连接。'],
+  ['WEB_FETCH_TIMEOUT', '网页读取超时，请稍后重试。'],
+  ['WEB_BUSY', '网页请求较多，请稍后重试。'],
+  ['WEB_INVALID_RESPONSE', '未收到有效的网页响应。'],
+  ['WEB_SEND_FAILED', '发送网页请求时连接中断。'],
+  ['WEB_READ_FAILED', '读取网页时连接中断。'],
+]);
+self.candidateWebFailure = error => {
+  const hint = candidateWebHints.get(error?.code);
+  if (hint) error.message = error.code + ' · ' + hint;
+  throw error;
+};
 self.candidateWebLookup = async hostname => (await candidateNative('web-lookup', {hostname})).addresses;
 let candidateWebSequence = 0;
 self.candidateWebGet = async (url, addresses, headers, signal) => {
@@ -808,7 +827,8 @@ self.candidateWebGet = async (url, addresses, headers, signal) => {
   };
   signal.addEventListener('abort', cancel, {once: true});
   try {
-    const request = candidateNative('web-get', {id, url: url.href, addresses, userAgent: headers['user-agent']});
+    const request = candidateNative('web-get', {id, url: url.href, addresses, userAgent: headers['user-agent']})
+      .catch(self.candidateWebFailure);
     const reply = await Promise.race([request, cancelled]);
     if (signal.aborted) throw signal.reason;
     const body = [204, 205, 304].includes(reply.status) ? null : candidateBytes(reply.data);
@@ -872,17 +892,22 @@ self.candidateRestore = mounted => candidateRecovery.restore(mounted);
 // MARK: Projects (only projects the user opened natively become workspaces)
 
 const candidateRegistered = new Set();
-let candidateEarlyProjects = [];
+const candidateEarlyProjects = [];
 let candidateRegister = project => { candidateEarlyProjects.push(project); };
 // The registry's own `create`, kept once the official one is wrapped below.
 let candidateCreateWorkspace = (registry, mount, name) => registry.create(mount, name);
 async function candidateRegisterProject(ctx, project) {
   if (!project?.open || !candidateInside(project.mount) || candidateRegistered.has(project.mount)) return;
   candidateRegistered.add(project.mount);
-  // The VFS directory only lists the project under /dsh/workspace; its contents are native.
-  candidateVfsMkdir(project.mount, {recursive: true});
-  const registry = ctx.get('workspaceRegistry');
-  if (!(await registry.resolveByPath(project.mount))) await candidateCreateWorkspace(registry, project.mount, project.name);
+  try {
+    // The VFS directory only lists the project under /dsh/workspace; its contents are native.
+    candidateVfsMkdir(project.mount, {recursive: true});
+    const registry = ctx.get('workspaceRegistry');
+    if (!(await registry.resolveByPath(project.mount))) await candidateCreateWorkspace(registry, project.mount, project.name);
+  } catch (error) {
+    candidateRegistered.delete(project.mount);
+    throw error;
+  }
 }
 // The page forwards a project the user just opened natively.
 self.candidateProjectOpened = project => candidateRegister(project);
@@ -987,8 +1012,11 @@ self.candidateInstall = async (ctx, loader, vfs) => {
   await ctx.get('credentials').set(candidateKeyRef, candidatePlaceholder);
   candidateInstallCredentials(ctx);
   const {projects} = await candidateNative('projects');
-  for (const project of [...projects, ...candidateEarlyProjects]) await candidateRegisterProject(ctx, project);
-  candidateEarlyProjects = [];
+  for (const project of projects) await candidateRegisterProject(ctx, project);
+  // Iterate the live queue. Opening a project in Files or finishing a background
+  // scan can append another notification during either registry await.
+  for (const project of candidateEarlyProjects) await candidateRegisterProject(ctx, project);
+  candidateEarlyProjects.length = 0;
   candidateInstallWorkspaces(ctx);
   candidateRegister = project => candidateRegisterProject(ctx, project)
     .catch(error => candidateLog({event: 'project-register-failed', code: error.code ?? String(error)}));

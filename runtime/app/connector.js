@@ -40,7 +40,21 @@ worker.addEventListener('message', event => {
     event.stopImmediatePropagation();
     // A reply handler: Swift answers each body with one JSON string.
     handlers.native.postMessage(data.body).then(
-      text => worker.postMessage({t: 'candidate-native-reply', id: data.id, result: JSON.parse(text)}),
+      text => {
+        const result = JSON.parse(text);
+        // The Worker reads the catalog before serving the page. Share only the
+        // first open virtual mount, once, without another call or persistent state.
+        if (data.body.operation === 'projects') {
+          try {
+            const {initialMount, projects} = result;
+            if (!Object.hasOwn(window, 'candidateInitialWorkspace') && initialMount?.startsWith('/dsh/workspace/')
+              && projects.some(item => item.open && item.mount === initialMount)) {
+              Object.defineProperty(window, 'candidateInitialWorkspace', {value: initialMount});
+            }
+          } catch { /* The optional hint must never block the Worker's catalog reply. */ }
+        }
+        worker.postMessage({t: 'candidate-native-reply', id: data.id, result});
+      },
       error => worker.postMessage({t: 'candidate-native-reply', id: data.id, error: String(error?.message ?? error)}));
   } else if (data?.t === 'candidate-log') {
     event.stopImmediatePropagation();

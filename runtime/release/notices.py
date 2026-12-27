@@ -14,7 +14,7 @@ import dependencies as deps
 
 ROOT = deps.RUNTIME.parent
 LICENSE = re.compile(r'(?:licen[cs]e|copying|copyright|notice|third.party.notices)(?:[_.-].*)?$', re.I)
-PAGE = 'https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.3'
+PAGE = 'https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.4'
 
 
 def decode(data):

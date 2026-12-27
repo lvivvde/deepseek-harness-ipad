@@ -95,6 +95,7 @@ final class TerminalKeyRow: UIView {
       let composing = false;
       const terminal = () => document.activeElement?.closest('.xterm');
       const report = () => window.webkit.messageHandlers.terminalState.postMessage({
+        editing: !!(document.activeElement?.isContentEditable || document.activeElement?.matches?.('textarea:read-write,input:read-write')),
         focused: !!terminal(), composing, sticky: !!window.harnessStickyControl
       });
       window.harnessSendTerminal = data => {

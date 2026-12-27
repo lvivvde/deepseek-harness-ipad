@@ -4,7 +4,7 @@ import HarnessCore
 /// Opt-in device benchmark. No free-form fields, document names or input values leave the UI.
 @MainActor
 final class LaunchMetrics {
-    enum Stage: String { case model, input, projects, web, worker, workbench }
+    enum Stage: String { case model, input, projects, allProjects, web, worker, workbench }
     private let start = ProcessInfo.processInfo.environment["HARNESS_CANDIDATE_STARTUP"] == "1"
         ? MeasureProbe.processStart() : nil
     private var elapsed: [String: Int] = [:]

@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import os
 
 func withCName<T>(_ bytes: [UInt8], _ body: (UnsafePointer<CChar>) throws -> T) rethrows -> T {
     var terminated = bytes; terminated.append(0)
@@ -18,6 +19,14 @@ func fullSync(_ descriptor: Int32) throws {
     let code = errno
     guard code == ENOTSUP || code == EINVAL || code == ENOTTY else { throw WorkspaceError.io("F_FULLFSYNC", code) }
     if fsync(descriptor) != 0 { throw WorkspaceError.io("fsync", errno) }
+}
+
+/// Confirm a directory entry created or renamed in the App's private store.
+package func fullSyncDirectory(_ path: String) throws {
+    let fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+    guard fd >= 0 else { throw WorkspaceError.io("directory", errno) }
+    defer { close(fd) }
+    try fullSync(fd)
 }
 
 func writeAll(_ descriptor: Int32, _ data: Data) throws {
@@ -86,7 +95,7 @@ func temporaryName(_ suffix: String = UUID().uuidString.lowercased()) -> [UInt8]
 /// POSIX view of the native workspace. Every walk is relative to directory descriptors with
 /// O_NOFOLLOW, so a symlinked parent cannot redirect a native write outside the workspace, and
 /// special files (FIFO, socket, device) are fingerprinted from lstat without being opened.
-public final class WorkspaceFiles {
+public final class WorkspaceFiles: Sendable {
     public static let identity = Array(".dsh-identity".utf8)
     /// The guest agent's copy of the project identity and the per-boot mount-check sentinel.
     public static let guestIdentity = Array(".plan500-identity".utf8)
@@ -129,10 +138,21 @@ public final class WorkspaceFiles {
     public func fingerprint(_ path: RelativePath) throws -> String? {
         guard let (directory, name) = try openParent(path, create: false) else { return nil }
         defer { close(directory) }
-        return fingerprint(directory: directory, name: name)
+        var buffer: [UInt8] = []
+        return try fingerprint(directory: directory, name: name, buffer: &buffer)
     }
 
-    func fingerprint(directory: Int32, name: [UInt8]) -> String? {
+    private enum Traversal { case adaptive, worker, serial }
+
+    private static func descriptorLimit(_ code: Int32) -> Bool { code == EMFILE || code == ENFILE }
+
+    private func unavailable(_ code: Int32, _ traversal: Traversal) throws -> String {
+        if traversal == .worker && Self.descriptorLimit(code) { throw WorkspaceError.io("openat", code) }
+        return "U:\(code)"
+    }
+
+    private func fingerprint(directory: Int32, name: [UInt8], buffer: inout [UInt8],
+                             traversal: Traversal = .serial) throws -> String? {
         var status = stat()
         if withCName(name, { fstatat(directory, $0, &status, AT_SYMLINK_NOFOLLOW) }) != 0 {
             if errno == ENOENT { return nil }
@@ -150,12 +170,12 @@ public final class WorkspaceFiles {
             return length < 0 ? "U:\(errno)" : "L:" + hex(buffer[0..<length])
         case S_IFREG:
             let descriptor = withCName(name) { openat(directory, $0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
-            if descriptor < 0 { return errno == ENOENT ? nil : "U:\(errno)" }
+            if descriptor < 0 { return errno == ENOENT ? nil : try unavailable(errno, traversal) }
             defer { close(descriptor) }
             var opened = stat()
             guard fstat(descriptor, &opened) == 0, opened.st_mode & S_IFMT == S_IFREG else { return "S:raced:\(mode)" }
             var hasher = SHA256()
-            var buffer = [UInt8](repeating: 0, count: 1 << 16)
+            if buffer.isEmpty { buffer = [UInt8](repeating: 0, count: 1 << 16) }
             while true {
                 let count = buffer.withUnsafeMutableBytes { read(descriptor, $0.baseAddress!, $0.count) }
                 if count < 0 { if errno == EINTR { continue }; return "U:\(errno)" }
@@ -178,48 +198,132 @@ public final class WorkspaceFiles {
         return mode_t(last, radix: 8)
     }
 
-    func names(_ directory: Int32) throws -> [[UInt8]] {
+    func names(_ directory: Int32) throws -> [[UInt8]] { try listing(directory).names }
+
+    private func listing(_ directory: Int32, groupFolders: Bool = false) throws -> (names: [[UInt8]], folderCount: Int) {
         let copy = dup(directory)
         guard copy >= 0 else { throw WorkspaceError.io("dup", errno) }
         guard let stream = fdopendir(copy) else { let code = errno; close(copy); throw WorkspaceError.io("fdopendir", code) }
         defer { closedir(stream) }
-        var found: [[UInt8]] = []
-        while let entry = readdir(stream) {
+        var found: [[UInt8]] = [], folderCount = 0
+        while true {
+            errno = 0
+            guard let entry = readdir(stream) else {
+                if errno != 0 { throw WorkspaceError.io("readdir", errno) }
+                break
+            }
             let length = Int(entry.pointee.d_namlen)
             let name = withUnsafeBytes(of: entry.pointee.d_name) { Array($0.prefix(length)) }
             if name == [0x2E] || name == [0x2E, 0x2E] { continue }
             found.append(name)
+            if groupFolders && entry.pointee.d_type == DT_DIR {
+                found.swapAt(folderCount, found.count - 1)
+                folderCount += 1
+            }
         }
-        return found
+        return (found, folderCount)
     }
 
     /// Every non-directory entry (files, symlinks including symlinked directories, special files),
     /// keyed by exact bytes. Empty directories and the store's own temporaries are not tracked.
-    public func scan() throws -> [RelativePath: String] { try walk().found }
+    public func scan() throws -> [RelativePath: String] { try inventory().found }
 
     /// Store temporaries left anywhere in the workspace by an interrupted write.
-    public func temporaries() throws -> [RelativePath] { try walk().temporaries.sorted() }
+    public func temporaries() throws -> [RelativePath] { try inventory().temporaries.sorted() }
 
-    private func walk() throws -> (found: [RelativePath: String], temporaries: [RelativePath]) {
-        var found: [RelativePath: String] = [:], temporaries: [RelativePath] = []
-        let directory = try openDirectory(root)
-        defer { close(directory) }
-        try walk(directory, RelativePath(bytes: []), &found, &temporaries)
-        return (found, temporaries)
+    private struct Scan {
+        var found: [RelativePath: String] = [:]
+        var temporaries: [RelativePath] = []
+        var buffer: [UInt8] = []
     }
 
-    private func walk(_ directory: Int32, _ prefix: RelativePath, _ found: inout [RelativePath: String],
-                      _ temporaries: inout [RelativePath]) throws {
-        for name in try names(directory) {
+    private struct Directory {
+        let descriptor: Int32
+        let prefix: RelativePath
+        var entries: ArraySlice<[UInt8]>
+        var folderCount = 0
+
+        // d_type guides scheduling only. Visit a few subdirectories first so
+        // their contents can split. A wide directory can split immediately.
+        var shouldSplit: Bool {
+            let minimum = 16
+            return entries.count >= minimum && (folderCount >= minimum || entries.startIndex >= folderCount)
+        }
+    }
+
+    /// Both results belong to the same directory walk. Do not reuse them across writes.
+    func inventory() throws -> (found: [RelativePath: String], temporaries: [RelativePath]) {
+        let directory = try openDirectory(root)
+        defer { close(directory) }
+        let contents = try listing(directory, groupFolders: true)
+        let root = Directory(descriptor: directory, prefix: RelativePath(bytes: []),
+                             entries: contents.names[...], folderCount: contents.folderCount)
+        let scan = try walk(root, traversal: .adaptive)
+        return (scan.found, scan.temporaries)
+    }
+
+    /// Use an explicit directory stack so a deep tree cannot exhaust a worker's stack.
+    /// The caller owns the starting descriptor. Each reader owns all of its descendants.
+    private func walk(_ start: Directory, traversal: Traversal) throws -> Scan {
+        var scan = Scan()
+        var stack = [start]
+        defer { for pending in stack.dropFirst() { close(pending.descriptor) } }
+        while !stack.isEmpty {
+            let index = stack.count - 1
+            let directory = stack[index].descriptor
+            if traversal == .adaptive, stack[index].shouldSplit {
+                var parts = try split(stack[index])
+                scan.found.reserveCapacity(scan.found.count + parts.reduce(0) { $0 + $1.found.count })
+                while let part = parts.popLast() {
+                    scan.found.merge(part.found) { _, value in value }
+                    scan.temporaries += part.temporaries
+                }
+                stack[index].entries = []
+            }
+            guard let name = stack[index].entries.popFirst() else {
+                if index > 0 { close(directory) }
+                stack.removeLast()
+                continue
+            }
+            let prefix = stack[index].prefix
             let path = prefix.appending(name)
-            if name.starts(with: Self.temporaryPrefix) { temporaries.append(path); continue }
+            if name.starts(with: Self.temporaryPrefix) { scan.temporaries.append(path); continue }
             if prefix.bytes.isEmpty && Self.reservedRootNames.contains(name) { continue }
-            guard let fingerprint = fingerprint(directory: directory, name: name) else { continue }
-            if fingerprint != "D" { found[path] = fingerprint; continue }
+            guard let value = try fingerprint(directory: directory, name: name, buffer: &scan.buffer,
+                                              traversal: traversal) else { continue }
+            if value != "D" { scan.found[path] = value; continue }
             let child = withCName(name) { openat(directory, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
-            if child < 0 { found[path] = "U:\(errno)"; continue }
-            defer { close(child) }
-            try walk(child, path, &found, &temporaries)
+            if child < 0 { scan.found[path] = try unavailable(errno, traversal); continue }
+            stack.append(Directory(descriptor: child, prefix: path, entries: []))
+            let contents = try listing(child, groupFolders: traversal == .adaptive)
+            stack[index + 1].entries = contents.names[...]
+            stack[index + 1].folderCount = contents.folderCount
+        }
+        return scan
+    }
+
+    /// Workers never split again. Join all readers before closing the shared directory.
+    private func split(_ directory: Directory) throws -> [Scan] {
+        let workers = 3
+        let parts = OSAllocatedUnfairLock(initialState: [Result<Scan, Error>]())
+        DispatchQueue.concurrentPerform(iterations: workers) { index in
+            let entries = directory.entries
+            let lower = entries.startIndex + entries.count * index / workers
+            let upper = entries.startIndex + entries.count * (index + 1) / workers
+            var part = directory
+            part.entries = entries[lower..<upper]
+            let result = Result { try walk(part, traversal: .worker) }
+            parts.withLock { $0.append(result) }
+        }
+        do {
+            return try parts.withLock { results in
+                defer { results.removeAll() }
+                return try results.map { try $0.get() }
+            }
+        } catch WorkspaceError.io(_, let code) where Self.descriptorLimit(code) {
+            // Concurrent descent may exhaust the process file limit. Discard
+            // the entire batch and retry serially before publishing versions.
+            return [try walk(directory, traversal: .serial)]
         }
     }
 

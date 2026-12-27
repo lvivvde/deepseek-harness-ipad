@@ -43,8 +43,10 @@ final class EmbeddedMachineTests: XCTestCase {
         let qmp = Locked("")
         let machine = try EmbeddedMachine(configuration()) { arguments in
             recorded.set(arguments)
-            if let serial = Self.descriptor(arguments, "serial") { _ = "boot marker\n".withCString { write(serial, $0, strlen($0)) } }
-            guard let control = Self.descriptor(arguments, "qmp") else { return -9 }
+            guard let serial = Self.descriptor(arguments, "serial"),
+                  let control = Self.descriptor(arguments, "qmp") else { return -9 }
+            defer { close(serial); close(control) }
+            _ = "boot marker\n".withCString { write(serial, $0, strlen($0)) }
             qmp.set(Self.awaitQuit(control))
             return 0
         }
@@ -68,13 +70,36 @@ final class EmbeddedMachineTests: XCTestCase {
         XCTAssertTrue(machine.exited)
         XCTAssertEqual(statuses.value, [0], "one exit, with the engine's status")
         XCTAssertThrowsError(try machine.boot(workspace: root + "/share,odd"), "never restarts in the process")
-        let deadline = Date().addingTimeInterval(5)
-        var serial = ""
-        while !serial.contains("boot marker") && Date() < deadline {
-            serial = (try? String(contentsOfFile: root + "/logs/serial-private.log", encoding: .utf8)) ?? ""
-            usleep(10_000)
+        XCTAssertEqual(try String(contentsOfFile: root + "/logs/serial-private.log", encoding: .utf8), "boot marker\n")
+    }
+
+    func testExitDrainsFinalOutputEvenIfASerialWriterRemainsOpen() throws {
+        let serialOutput = Data((String(repeating: "console\n", count: 8192) + "last line\n").utf8)
+        let controlOutput = Data("{\"event\":\"SHUTDOWN\"}\n".utf8)
+        let retained = Locked<Int32>(-1)
+        defer { if retained.value >= 0 { close(retained.value) } }
+        let machine = try EmbeddedMachine(configuration()) { arguments in
+            guard let serial = Self.descriptor(arguments, "serial"),
+                  let control = Self.descriptor(arguments, "qmp") else { return -9 }
+            defer { close(control); close(serial) }
+            // The engine closes its own descriptors, but a duplicate delays EOF beyond its return.
+            retained.set(dup(serial))
+            guard retained.value >= 0 else { return 1 }
+            do {
+                try FileHandle(fileDescriptor: control).write(contentsOf: controlOutput)
+                try FileHandle(fileDescriptor: serial).write(contentsOf: serialOutput)
+                return 0
+            } catch { return 1 }
         }
-        XCTAssertTrue(serial.contains("boot marker"), "serial output reaches the private log")
+        let exited = expectation(description: "exit")
+        machine.onExit = { status in
+            XCTAssertEqual(status, 0)
+            exited.fulfill()
+        }
+        try machine.boot(workspace: root + "/share,odd")
+        wait(for: [exited], timeout: 10)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: root + "/logs/serial-private.log")), serialOutput)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: root + "/logs/qmp-private.log")), controlOutput)
     }
 
     func testAnEngineThatNeverRanIsReportedOnceAndLeavesNoDescriptors() throws {

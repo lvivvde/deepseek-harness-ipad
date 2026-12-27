@@ -150,6 +150,43 @@ test('install registers the open projects and checkpoints the home without the c
   assert.deepEqual(calls.workspaces.at(-1), ['/dsh/workspace/delta', 'Delta']);
 });
 
+test('install registers projects opened while an earlier workspace is still resolving', async () => {
+  const [alpha, beta, gamma] = ['Alpha', 'Beta', 'Gamma'].map(name => ({name, mount: '/dsh/workspace/' + name, open: true}));
+  const {self, map} = load(host([alpha]));
+  const {ctx, loader, calls} = services(map);
+  const vfs = memoryVfs();
+  await self.candidateRestore(vfs);
+  ctx.get('workspaceRegistry').resolveByPath = async mount => {
+    await tick();
+    if (mount === alpha.mount) self.candidateProjectOpened(beta);
+    if (mount === beta.mount) {
+      self.candidateProjectOpened(beta);
+      self.candidateProjectOpened(gamma);
+    }
+  };
+  await self.candidateInstall(ctx, loader, vfs);
+  assert.deepEqual(calls.workspaces, [alpha, beta, gamma].map(p => [p.mount, p.name]));
+  for (const project of [alpha, beta, gamma]) assert.ok(vfs.directories.has(project.mount));
+});
+
+test('a failed late workspace registration can retry without duplicating a successful one', async () => {
+  const project = {name: 'Later', mount: '/dsh/workspace/Later', open: true};
+  const {self, map} = load(host());
+  const {ctx, loader, calls} = services(map);
+  const vfs = memoryVfs();
+  await self.candidateRestore(vfs);
+  let attempts = 0;
+  ctx.get('workspaceRegistry').resolveByPath = async () => {
+    if (++attempts === 1) throw new Error('registry not ready');
+  };
+  await self.candidateInstall(ctx, loader, vfs);
+  await self.candidateProjectOpened(project);
+  assert.equal(calls.workspaces.length, 0);
+  await self.candidateProjectOpened(project);
+  await self.candidateProjectOpened(project);
+  assert.deepEqual(calls.workspaces, [[project.mount, project.name]]);
+});
+
 test('a shell command in a project runs on Linux and a cancel reaches the same operation', async () => {
   let release;
   const {self, native, map} = load(body => {
@@ -482,6 +519,35 @@ test('WebFetch in an iPad conversation can read the public project revision with
   assert.equal(result.statusCode, 200);
   assert.equal(result.body.content, '{"sha":"abc123"}');
   assert.equal(result.truncated, false);
+});
+
+test('WebFetch explains network failures without retrying or suggesting model keys', {skip: webSkip}, async () => {
+  for (const [code, hint] of [
+    ['WEB_DNS_FAILED', '域名'], ['WEB_TLS_FAILED', 'TLS'], ['WEB_FETCH_TIMEOUT', '超时'], ['WEB_BUSY', '请求较多'],
+    ['WEB_NETWORK_UNAVAILABLE', '网络'], ['WEB_CONNECT_FAILED', '连接'], ['WEB_READ_FAILED', '读取'],
+    ['WEB_SEND_FAILED', '发送'], ['WEB_INVALID_RESPONSE', '响应'],
+  ]) {
+    const calls = [];
+    const provider = webProvider(body => {
+      calls.push(body.operation);
+      if (body.operation === 'web-lookup' && code !== 'WEB_DNS_FAILED') return {addresses: [{address: '93.184.216.34', family: 4}]};
+      return {error: code};
+    });
+    await assert.rejects(provider.fetch({url: 'https://example.org/'}), error =>
+      error.message.includes(code) && error.message.includes(hint) && !/密钥|93\.184|example\.org/.test(error.message));
+    assert.deepEqual(calls, code === 'WEB_DNS_FAILED' ? ['web-lookup'] : ['web-lookup', 'web-get']);
+  }
+});
+
+test('WebFetch explains mixed DNS answers before connecting and preserves the provider refusal', {skip: webSkip}, async () => {
+  const calls = [];
+  const provider = webProvider(body => {
+    calls.push(body.operation);
+    return {addresses: [{address: '93.184.216.34', family: 4}, {address: '192.168.1.5', family: 4}]};
+  });
+  await assert.rejects(provider.fetch({url: 'https://example.org/'}), error =>
+    error.code === 'WEB_BLOCKED_URL' && error.message.includes('公网地址') && !/192\.168|example\.org/.test(error.message));
+  assert.deepEqual(calls, ['web-lookup']);
 });
 
 test('WebFetch checks every address again on a same-origin redirect', {skip: webSkip}, async () => {

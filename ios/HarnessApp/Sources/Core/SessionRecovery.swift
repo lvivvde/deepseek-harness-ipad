@@ -51,8 +51,11 @@ final class SessionRecovery {
         }
     }
     private func decode(_ bytes: Data) throws -> Copy {
-        if let object = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-           let version = object["formatVersion"] as? Int, version != 2 { throw AppError("CHECKPOINT_VERSION") }
+        // Release the temporary JSON object before decoding the full checkpoint again.
+        try autoreleasepool {
+            if let object = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+               let version = object["formatVersion"] as? Int, version != 2 { throw AppError("CHECKPOINT_VERSION") }
+        }
         let envelope = try JSONDecoder().decode(Envelope.self, from: bytes)
         guard envelope.formatVersion == 2 else { throw AppError("CHECKPOINT_VERSION") }
         guard Self.hash(envelope.body) == envelope.checksum else { throw AppError("CHECKPOINT_CORRUPT") }

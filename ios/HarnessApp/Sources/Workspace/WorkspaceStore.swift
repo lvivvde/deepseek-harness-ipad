@@ -10,7 +10,9 @@ public struct Lease: Codable, Equatable {
 }
 
 public struct Draft: Codable, Equatable {
-    public enum Status: String, Codable {
+    static let copyLimit = 16 << 20
+
+    public enum Status: String, Codable, Sendable {
         /// Saved while a Linux writer held the lease; rebased when the lease is released.
         case held = "DRAFT_HELD"
         /// The base version no longer matches the workspace.
@@ -20,12 +22,26 @@ public struct Draft: Codable, Equatable {
         case recovered = "RECOVERED"
         /// The record exists but its bytes are gone (external damage); reported, never invented.
         case missing = "MISSING"
+
+        package var isConflictOrRecovered: Bool { self == .conflict || self == .recovered }
+        var canArchive: Bool { isConflictOrRecovered || self == .applied }
     }
     public let id: String
     public let path: RelativePath
     public let base: String?
     public var status: Status
     public let sha256: String
+}
+
+/// Derived from the snapshot and journal. Status checks never rescan draft records or read their files.
+package struct DraftCounts {
+    package private(set) var viewable = 0
+    package private(set) var missing = 0
+
+    mutating func adjust(_ status: Draft.Status, by delta: Int = 1) {
+        if status.isConflictOrRecovered { viewable += delta }
+        if status == .missing { missing += delta }
+    }
 }
 
 public struct Change: Codable, Equatable {
@@ -176,7 +192,7 @@ struct State: Codable {
         if changes.count > Self.retainedChanges { changes.removeFirst(changes.count - Self.retainedChanges) }
     }
 
-    mutating func apply(_ record: Record) {
+    mutating func apply(_ record: Record, counts: inout DraftCounts) {
         switch record {
         case .baseline(let paths):
             setVersions(paths, generation: generation)
@@ -205,8 +221,13 @@ struct State: Codable {
             }
         case .draftAdd(let draft):
             drafts.append(draft)
+            counts.adjust(draft.status)
         case .draftStatus(let id, let status):
-            if let index = drafts.firstIndex(where: { $0.id == id }) { drafts[index].status = status }
+            if let index = drafts.firstIndex(where: { $0.id == id }) {
+                counts.adjust(drafts[index].status, by: -1)
+                drafts[index].status = status
+                counts.adjust(status)
+            }
         case .checkpoint(let serial, _):
             checkpointSerial = serial
             tools.removeAll { $0.outcome != nil }
@@ -233,6 +254,7 @@ public final class WorkspaceStore {
     public var fault: FaultHook? { didSet { journal.fault = fault } }
 
     private var state = State()
+    package private(set) var draftCounts = DraftCounts()
     private var journal: Journal!
     private let quarantine: Quarantine
     private var drafts: String { stateDirectory + "/drafts" }
@@ -254,7 +276,7 @@ public final class WorkspaceStore {
         // A checksummed record that does not decode was written by another format version: refuse
         // to open rather than guess.
         let decoder = JSONDecoder()
-        for payload in payloads { state.apply(try decoder.decode(Record.self, from: payload)) }
+        for payload in payloads { state.apply(try decoder.decode(Record.self, from: payload), counts: &draftCounts) }
         try recover()
         self.fault = fault
         journal.fault = fault
@@ -276,6 +298,25 @@ public final class WorkspaceStore {
         return try WorkspaceFiles(root: drafts).readData(RelativePath(draft.id), limit: .max)
     }
 
+    /// The native picker can only copy a currently viewable draft from this store.
+    package func draftCopy(_ id: String) throws -> Data {
+        guard id.utf8.count == 32, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              let draft = state.drafts.first(where: { $0.id == id }),
+              draft.status.isConflictOrRecovered, let data = try verifiedDraftData(draft) else {
+            throw WorkspaceError.pathRefused("DRAFT_UNAVAILABLE")
+        }
+        return data
+    }
+
+    /// A malformed leaf or digest mismatch signals an incomplete draft. Keep size and I/O errors distinct.
+    func verifiedDraftData(_ draft: Draft) throws -> Data? {
+        let source = RelativePath(draft.id)
+        try source.validate()
+        guard source.components.count == 1 else { return nil }
+        let data = try WorkspaceFiles(root: drafts).readData(source, limit: Draft.copyLimit)
+        return sha256(data) == draft.sha256 ? data : nil
+    }
+
     // MARK: Journal
 
     /// Durably appends `record`, then applies it. Once the append succeeds the record is committed,
@@ -284,7 +325,7 @@ public final class WorkspaceStore {
     private func record(_ record: Record) throws {
         let payload = try JSONEncoder().encode(record)
         try journal.append(payload)
-        state.apply(record)
+        state.apply(record, counts: &draftCounts)
         if journal.recordCount >= compactionThreshold { try? compact() }
     }
 
@@ -308,6 +349,7 @@ public final class WorkspaceStore {
         let data = try Data(contentsOf: URL(fileURLWithPath: path))
         if let body = Self.unsealed(Self.snapshotMagic, data), let snapshot = try? JSONDecoder().decode(Snapshot.self, from: body) {
             state = snapshot.state
+            for draft in state.drafts { draftCounts.adjust(draft.status) }
             return snapshot.through
         }
         let kept = try quarantine.move(path, label: "state.snapshot")
@@ -330,10 +372,6 @@ public final class WorkspaceStore {
     // MARK: Recovery
 
     private func recover() throws {
-        if state.versions.isEmpty && state.generation == 0 && journal.lastSequence == 0 {
-            let scanned = try files.scan()
-            try record(.baseline(versions: scanned.keys.sorted().map { PathVersion(path: $0, fingerprint: scanned[$0]) }))
-        }
         if let lease = state.lease, lease.state == .active { try record(.leaseUnknown(fence: lease.fence)) }
         recovery.writerUnknown = state.lease
         for call in state.tools where call.outcome == nil {
@@ -342,9 +380,17 @@ public final class WorkspaceStore {
         recovery.unknownToolCalls = state.tools.filter { $0.outcome == Self.unknownOutcome }.map(\.id)
         recovery.intents = try resolveIntents()
         try reconcileDrafts()
-        try sweepTemporaries()
+        let reusableScan = try sweepTemporaries()
         if state.lease == nil {
-            recovery.externalChanges = try reconcileWorkspace(origin: "recovered")
+            let disk = try reusableScan ?? files.scan()
+            if state.versions.isEmpty && state.generation == 0 && journal.lastSequence == 0 {
+                // A first open (including an imported project) has no prior
+                // versions. Use the post-quarantine inventory as its baseline.
+                let paths = disk.keys.sorted().map { PathVersion(path: $0, fingerprint: disk[$0]) }
+                try record(.baseline(versions: paths))
+            } else {
+                recovery.externalChanges = try reconcileWorkspace(origin: "recovered", disk: disk)
+            }
             recovery.rebasedDrafts = try rebaseHeldDrafts()
         }
     }
@@ -408,32 +454,38 @@ public final class WorkspaceStore {
         }
     }
 
-    private func sweepTemporaries() throws {
+    /// A clean sweep has already fingerprinted every file. If anything moved
+    /// out of the workspace, reconcile against a fresh walk after quarantine.
+    private func sweepTemporaries() throws -> [RelativePath: String]? {
         for directory in [stateDirectory, session] {
             for name in try FileManager.default.contentsOfDirectory(atPath: directory)
             where name.utf8.starts(with: WorkspaceFiles.temporaryPrefix) {
                 recovery.quarantined.append(try quarantine.move(directory + "/" + name, label: name))
             }
         }
-        for path in try files.temporaries() {
+        let inventory = try files.inventory()
+        if inventory.temporaries.isEmpty { return inventory.found }
+        for path in inventory.temporaries.sorted() {
             let kept = quarantinePath(path)
             try files.moveOut(path, to: quarantine.directory + "/" + kept)
             recovery.quarantined.append(kept)
         }
+        return nil
     }
 
     /// Records every difference between the disk and the committed versions as one generation.
     @discardableResult
-    private func reconcileWorkspace(origin: String) throws -> [RelativePath] {
-        let changed = try differences()
+    private func reconcileWorkspace(origin: String, disk: [RelativePath: String]) throws -> [RelativePath] {
+        let changed = differences(in: disk)
         if !changed.isEmpty { try record(.commit(generation: state.generation + 1, origin: origin, paths: changed, intent: nil)) }
         return changed.map(\.path)
     }
 
-    private func differences() throws -> [PathVersion] {
-        let scanned = try files.scan()
-        return Set(scanned.keys).union(state.versions.keys).sorted()
+    private func differences(in scanned: [RelativePath: String]) -> [PathVersion] {
+        // Only changed paths enter the journal, in stable byte order.
+        return Set(scanned.keys).union(state.versions.keys)
             .filter { scanned[$0] != state.versions[$0]?.fingerprint }
+            .sorted()
             .map { PathVersion(path: $0, fingerprint: scanned[$0]) }
     }
 
@@ -532,6 +584,16 @@ public final class WorkspaceStore {
         return .success(version(path)!)
     }
 
+    /// A restored project has new versions and no originating writer. Preserve
+    /// the bytes and their status, never a pending instruction or old token.
+    func importDraft(_ path: RelativePath, _ data: Data, status: Draft.Status) throws {
+        try path.validate()
+        guard status.canArchive else {
+            throw WorkspaceError.pathRefused("DRAFT_STATUS_REFUSED")
+        }
+        _ = try keepDraft(path, data, base: nil, status: status)
+    }
+
     private func keepDraft(_ path: RelativePath, _ data: Data, base: String?, status: Draft.Status) throws -> String {
         let id = Self.newIdentifier()
         let directory = try openDirectory(drafts)
@@ -559,7 +621,7 @@ public final class WorkspaceStore {
     public func acquireLease(_ operation: String) throws -> LeaseResult {
         if let lease = state.lease { return .busy(lease) }
         try resolveIntents()
-        try reconcileWorkspace(origin: "external")
+        try reconcileWorkspace(origin: "external", disk: files.scan())
         let lease = Lease(fence: state.fence + 1, epoch: state.epoch, operation: operation, state: .active)
         try record(.leaseGrant(lease))
         return .granted(lease)
@@ -574,7 +636,7 @@ public final class WorkspaceStore {
     /// rebases held drafts. Returns nil when `fence` is not the current lease.
     public func releaseLease(fence: Int, reason: LeaseRelease.Reason) throws -> LeaseRelease? {
         guard state.lease?.fence == fence else { return nil }
-        let changed = try differences()
+        let changed = try differences(in: files.scan())
         let next = changed.isEmpty ? state.generation : state.generation + 1
         try record(.leaseRelease(fence: fence, reason: reason, generation: next, paths: changed))
         return LeaseRelease(generation: next, changed: changed.map(\.path), drafts: try rebaseHeldDrafts())
@@ -641,10 +703,11 @@ public final class WorkspaceStore {
     /// Invariants that must hold after any recovery; empty means consistent.
     public func audit() throws -> [String] {
         var problems: [String] = []
+        let inventory = try files.inventory()
         if state.lease == nil {
-            for entry in try differences() { problems.append("unrecorded change: \(entry.path)") }
+            for entry in differences(in: inventory.found) { problems.append("unrecorded change: \(entry.path)") }
         }
-        for path in try files.temporaries() { problems.append("temporary in workspace: \(path)") }
+        for path in inventory.temporaries.sorted() { problems.append("temporary in workspace: \(path)") }
         for intent in state.intents.keys { problems.append("unresolved intent: \(intent)") }
         for draft in state.drafts where draft.status != .missing {
             guard let data = try? draftData(draft.id) else { problems.append("draft bytes missing: \(draft.id)"); continue }

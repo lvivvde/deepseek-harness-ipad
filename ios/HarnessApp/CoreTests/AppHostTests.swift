@@ -106,6 +106,20 @@ final class AppHostTests: XCTestCase {
                           gitScripts: Self.gitScripts(), pollInterval: 0.01)
     }
 
+    func testCancelledConnectionCheckReportsNoNetworkTimingsOrLinuxStartup() async throws {
+        let app = try host()
+        let check = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await app.checkPublicWeb()
+        }.value
+        XCTAssertEqual(check.outcome, .failed(.cancelled))
+        XCTAssertNil(check.dnsMS)
+        XCTAssertNil(check.connectionMS)
+        XCTAssertNil(check.tlsMS)
+        XCTAssertNil(check.firstByteMS)
+        XCTAssertEqual(machine.boots, 0)
+    }
+
     func testWebFetchReadsPublicProjectWithoutOpeningLinuxOrConfiguringAModel() throws {
         guard ProcessInfo.processInfo.environment["HARNESS_LIVE_WEB_FETCH"] == "1" else {
             throw XCTSkip("Set HARNESS_LIVE_WEB_FETCH=1 to fetch a public GitHub reference")
@@ -182,6 +196,86 @@ final class AppHostTests: XCTestCase {
         XCTAssertNoThrow(try second.documents(for: native.id))
         try second.registry.preferLinux(nil)
         XCTAssertNil(try ProjectRegistry(root: root).preferredLinux)
+    }
+
+    func testUnavailablePreferenceDoesNotHideOtherWorkspacesOrChangeTheSavedChoice() throws {
+        let app = try host()
+        defer { app.shutdown() }
+        let healthy = try app.registry.create(name: "Alpha", pluginEnabled: true)
+        let broken = try app.registry.create(name: "Preferred", pluginEnabled: true)
+        let later = try app.registry.create(name: "Zulu", pluginEnabled: false)
+        try app.registry.preferLinux(broken.id)
+        let state = URL(fileURLWithPath: app.registry.state(broken))
+        try FileManager.default.moveItem(at: state, to: state.appendingPathExtension("old"))
+        let placeholder = Data("unreadable state".utf8)
+        try placeholder.write(to: state, options: .withoutOverwriting)
+        XCTAssertThrowsError(try app.openWorkspaces())
+        var failures: [String] = []
+        XCTAssertEqual(try app.openInitialWorkspace(only: broken.name) { failures.append($0) }, [])
+        XCTAssertEqual(failures, [broken.id])
+        XCTAssertNil(app.handle(["operation": "projects"])["initialMount"] as? String)
+        XCTAssertThrowsError(try app.documents(for: healthy.id))
+        failures.removeAll()
+        XCTAssertEqual(try app.openInitialWorkspace { failures.append($0) }, [later.id])
+        XCTAssertEqual(failures, [broken.id])
+        XCTAssertEqual(app.handle(["operation": "projects"])["initialMount"] as? String, healthy.mount)
+        XCTAssertNoThrow(try app.documents(for: healthy.id))
+        XCTAssertThrowsError(try app.documents(for: broken.id))
+        XCTAssertEqual(app.handle(["operation": "status"])["boundProject"] as? String, healthy.id)
+        XCTAssertEqual(try ProjectRegistry(root: root).preferredLinux, broken.id)
+        XCTAssertEqual(try Data(contentsOf: state), placeholder)
+    }
+
+    func testLaunchOpensThePreferredProjectFirstAndKeepsOtherProjectsDiscoverable() throws {
+        let app = try host()
+        defer { app.shutdown() }
+        let alpha = try app.registry.create(name: "Alpha", pluginEnabled: true)
+        let beta = try app.registry.create(name: "Beta", pluginEnabled: true)
+        let gamma = try app.registry.create(name: "Gamma", pluginEnabled: false)
+        try app.registry.preferLinux(beta.id)
+        let remaining = try app.openInitialWorkspace()
+        XCTAssertEqual(remaining, [alpha.id, gamma.id])
+        let launch = app.handle(["operation": "projects"])
+        XCTAssertEqual(launch["initialMount"] as? String, beta.mount)
+        let rows = try XCTUnwrap(launch["projects"] as? [[String: Any]])
+        XCTAssertEqual(rows.compactMap { $0["name"] as? String }, ["Alpha", "Beta", "Gamma"])
+        XCTAssertEqual(rows.compactMap { $0["open"] as? Bool }, [false, true, false])
+        XCTAssertEqual(app.handle(["operation": "status"])["boundProject"] as? String, beta.id)
+        let active = try app.documents(for: beta.id)
+        _ = try active.create("notes.md", text: "selected")
+        for id in remaining {
+            let reply = app.handle(["operation": "project-open", "id": id])
+            XCTAssertEqual((reply["project"] as? [String: Any])?["open"] as? Bool, true)
+        }
+        XCTAssertEqual(try active.read("notes.md").text, "selected")
+        XCTAssertTrue(try app.documents(for: alpha.id).list().isEmpty)
+        XCTAssertTrue(try app.documents(for: gamma.id).list().isEmpty)
+        XCTAssertEqual(app.handle(["operation": "projects"])["initialMount"] as? String, beta.mount)
+        XCTAssertEqual(app.handle(["operation": "status"])["boundProject"] as? String, beta.id)
+    }
+
+    func testRestoredWorkerCanReadAPendingProjectWithoutOpeningAnExcludedOne() throws {
+        let app = try host()
+        defer { app.shutdown() }
+        let first = try app.registry.create(name: "First", pluginEnabled: false)
+        let second = try app.registry.create(name: "Second", pluginEnabled: false)
+        let third = try app.registry.create(name: "Second copy", pluginEnabled: false)
+        let bytes = Data("restored session".utf8)
+        try bytes.write(to: URL(fileURLWithPath: app.registry.workspace(second) + "/note"))
+        let request: [String: Any] = ["operation": "path", "method": "readFile", "args": ["path": second.mount + "/note"]]
+        XCTAssertEqual(try app.openInitialWorkspace(only: first.name), [])
+        XCTAssertNil(app.handle(request)["value"])
+        XCTAssertEqual(try app.openInitialWorkspace(), [second.id, third.id])
+        let outside = execute(app, "outside", cwd: second.mount + "2/nested")
+        XCTAssertEqual(outside["reason"] as? String, "CWD_REFUSED")
+        XCTAssertThrowsError(try app.documents(for: second.id))
+        XCTAssertEqual(app.handle(request)["value"] as? String, bytes.base64EncodedString())
+        XCTAssertEqual(try app.documents(for: second.id).read("note").text, "restored session")
+        XCTAssertThrowsError(try app.documents(for: third.id))
+        let later = try app.registry.create(name: "Later", pluginEnabled: false)
+        XCTAssertNil(app.handle(["operation": "fs", "method": "list", "args": ["path": later.mount]])["value"])
+        XCTAssertThrowsError(try app.documents(for: later.id))
+        XCTAssertEqual(machine.boots, 0)
     }
 
     func testLaunchOpensNativeProjectsOnceWithoutWaitingForLinuxOrCompilingGit() throws {

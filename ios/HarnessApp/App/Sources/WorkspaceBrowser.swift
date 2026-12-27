@@ -10,6 +10,7 @@ struct WorkspaceBrowser: View {
     @State private var selected: String?
     @State private var folders: [ProjectDocuments.Entry] = []
     @State private var creatingProject = false
+    @State private var showingBackups = false
     @State private var name = ""
     @State private var problem: String?
 
@@ -22,12 +23,18 @@ struct WorkspaceBrowser: View {
         NavigationStack(path: $folders) {
             Group {
                 if let project = current, let files = try? model.host?.documents(for: project.id) {
-                    DirectoryView(files: files, directory: "")
+                    DirectoryView(files: files, directory: "", draftProject: project.viewableDrafts > 0 ? project.name : nil)
                         .id(project.id)
                         .navigationDestination(for: ProjectDocuments.Entry.self) { folder in
                             DirectoryView(files: files, directory: folder.path)
                                 .navigationTitle(folder.name)
                         }
+                } else if model.workspacesReady && model.unreadableProjectCount > 0 {
+                    Text("工作区登记信息无法读取或名称冲突，原目录已保留。请先重启检查，或点备份按钮恢复为新工作区。")
+                        .foregroundStyle(.secondary).padding()
+                } else if model.workspacesReady && model.openingProjects.isEmpty {
+                    Text("暂无打开的工作区。可在上方菜单中重试，或点备份按钮恢复为新工作区。")
+                        .foregroundStyle(.secondary).padding()
                 } else if let failure = model.failure {
                     Text(fileMessage(failure)).foregroundStyle(.secondary)
                 } else {
@@ -35,19 +42,31 @@ struct WorkspaceBrowser: View {
                 }
             }
             .navigationTitle("工作区文件")
+            .onAppear { model.resumeProjectOpening() }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("完成") { dismiss() }.accessibilityIdentifier("files.close")
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { showingBackups = true } label: {
+                        Label("工作区备份", systemImage: "externaldrive.badge.timemachine")
+                    }
+                    .accessibilityIdentifier("files.backups")
+                    .disabled(!model.workspacesReady)
+                }
                 ToolbarItem(placement: .principal) {
                     Menu {
-                        ForEach(projects) { project in
-                            Button {
-                                selected = project.id
-                            } label: {
-                                if current?.id == project.id { Label(project.name, systemImage: "checkmark") }
-                                else { Text(project.name) }
+                        ForEach(model.projects) { project in
+                            if project.open {
+                                Button {
+                                    selected = project.id
+                                } label: {
+                                    if current?.id == project.id { Label(project.name, systemImage: "checkmark") }
+                                    else { Text(project.name) }
+                                }
+                            } else {
+                                WorkspaceRecoveryAction(model: model, project: project)
                             }
                         }
                         Divider()
@@ -66,6 +85,15 @@ struct WorkspaceBrowser: View {
                     .accessibilityIdentifier("files.project")
                 }
             }
+            .sheet(isPresented: $showingBackups) {
+                if let host = model.host {
+                    ProjectBackupPanel(model: model, host: host, project: current) { id in
+                        folders = []
+                        selected = id
+                        showingBackups = false
+                    }
+                }
+            }
             .alert("新建工作区", isPresented: $creatingProject) {
                 TextField("名称", text: $name).autocorrectionDisabled().textInputAutocapitalization(.never)
                 Button("取消", role: .cancel) {}
@@ -76,6 +104,10 @@ struct WorkspaceBrowser: View {
                         case .failure(let error): problem = fileMessage(error.code)
                         }
                     }
+                }
+            } message: {
+                if model.unreadableProjectCount > 0 {
+                    Text("工作区登记信息不完整或有重名。为避免旧会话指向新项目，名称会附加短标识，过长时会缩短。")
                 }
             }
             .alert("工作区创建失败", isPresented: .init(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
@@ -88,6 +120,8 @@ struct WorkspaceBrowser: View {
 private struct DirectoryView: View {
     let files: ProjectDocuments
     let directory: String
+    var draftProject: String?
+    @State private var showingDrafts = false
     @State private var entries: [ProjectDocuments.Entry] = []
     @State private var loading = true
     private struct Selection: Identifiable {
@@ -104,6 +138,12 @@ private struct DirectoryView: View {
     var body: some View {
         List {
             let visible = entries.filter { filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter) }
+            if draftProject != nil && filter.isEmpty {
+                Button { showingDrafts = true } label: {
+                    Label("工作区草稿", systemImage: "doc.on.doc")
+                }
+                .accessibilityIdentifier("files.drafts")
+            }
             if let problem {
                 Text(problem).foregroundStyle(.secondary)
                 Button("重新载入") { Task { await load() } }
@@ -174,6 +214,9 @@ private struct DirectoryView: View {
                     } catch { problem = fileMessage((error as? AppError)?.code) }
                 }
             }
+        }
+        .sheet(isPresented: $showingDrafts) {
+            if let draftProject { FileDraftPanel(files: files, project: draftProject) }
         }
         .sheet(item: $editing, onDismiss: { Task { await load() } }) { item in
             DocumentEditor(files: files, directory: directory, path: item.path, name: item.name, imported: item.imported)
@@ -266,7 +309,7 @@ private struct DocumentEditor: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding()
             .navigationTitle(previewingImport ? "导入文本副本" : (creating ? "新建文本文件" : name))
-            .fileExporter(isPresented: $exporting, document: TextCopy(text: text),
+            .fileExporter(isPresented: $exporting, document: FileCopy.text(text),
                           contentType: .data, defaultFilename: name) { result in
                 if case .failure = result { exportFailed = true }
             }
@@ -328,14 +371,16 @@ private func coordinatedText(_ url: URL) throws -> String {
     return try result.get()
 }
 
-private struct TextCopy: FileDocument {
+enum FileCopy: FileDocument {
     static let readableContentTypes = [UTType.data]
-    let text: String
+    case text(String), bytes(Data)
 
-    init(text: String) { self.text = text }
     init(configuration: ReadConfiguration) throws { throw CocoaError(.fileReadUnsupportedScheme) }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: Data(text.utf8))
+        switch self {
+        case .text(let text): return FileWrapper(regularFileWithContents: Data(text.utf8))
+        case .bytes(let data): return FileWrapper(regularFileWithContents: data)
+        }
     }
 }
 

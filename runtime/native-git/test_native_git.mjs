@@ -1,14 +1,20 @@
-// Differential test: native read-only git against /usr/bin/git on the same repositories.
+// Differential test: native read-only git against the reference Git on the same repositories.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {isAbsolute, join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {createContext, runInContext} from 'node:vm';
 import {test, after} from 'node:test';
 
-const GIT = '/usr/bin/git';
-const skip = spawnSync(GIT, ['--version']).status === 0 ? false : 'no /usr/bin/git';
+// Fixture commands run in different directories with an isolated PATH.
+const GIT = process.env.HARNESS_TEST_GIT ?? '/usr/bin/git';
+assert.ok(isAbsolute(GIT), 'HARNESS_TEST_GIT must be an absolute path');
+const version = spawnSync(GIT, ['--version'], {encoding: 'utf8'});
+if (process.env.HARNESS_TEST_GIT !== undefined) {
+  assert.equal(version.status, 0, 'HARNESS_TEST_GIT must be executable');
+}
+const skip = version.status === 0 ? false : 'no /usr/bin/git';
 const context = createContext({TextEncoder, TextDecoder});
 for (const name of ['native-git-objects.js', 'native-git-match.js', 'native-git-xdiff.js', 'native-git.js']) {
   runInContext(fs.readFileSync(new URL(`./${name}`, import.meta.url), 'utf8'), context, {filename: name});

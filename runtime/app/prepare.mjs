@@ -38,7 +38,7 @@ function replaceOnce(text, before, after, what) {
 // answer-set validation (including NAT64), redirect policy and body decoder intact.
 export function patchWebFetchProvider(source) {
   return replaceOnce(source, '\tresolve: resolvePublicAddresses,\n\trequest: requestPinned,',
-    '\tresolve: (host, signal) => resolvePublicAddresses(host, signal, globalThis.candidateWebLookup),\n' +
+    '\tresolve: (host, signal) => resolvePublicAddresses(host, signal, globalThis.candidateWebLookup).catch(globalThis.candidateWebFailure),\n' +
     '\trequest: (...args) => globalThis.candidateWebGet(...args),', 'WebFetch transport');
 }
 
@@ -111,6 +111,23 @@ export function patchTerminalClient(client) {
   return replaceOnce(client, 'xterm.dispose();', 'delete xterm.element.harnessTerminalInput;\n\t\t\t\t\txterm.dispose();', 'terminal dispose');
 }
 
+// The registry dates a workspace when it is registered. Background opens
+// therefore look newer than real conversations on the next cold launch.
+// Preserve the client's saved selection and its own recency/tie-breaking rules.
+function startupWorkspace(items, sessions, recentWorkspace) {
+  const initial = items.find(item => item.path === globalThis.candidateInitialWorkspace);
+  if (!initial) return recentWorkspace(items, sessions);
+  const used = items.filter(item => item.sessionIds.some(id => sessions[id] !== undefined));
+  return used.length ? recentWorkspace(used, sessions) : initial.workspaceId;
+}
+
+export function patchWorkspaceClient(client) {
+  return replaceOnce(client,
+    'let target = workspace?.workspaceId ?? recentWorkspace(workspaces.items, sessions.byId);',
+    'let target = workspace?.workspaceId ?? (' + startupWorkspace.toString()
+      + ')(workspaces.items, sessions.byId, recentWorkspace);', 'workspace startup selection');
+}
+
 // Injected into the official editor's root listener. setDraft is the same synchronous Lexical
 // operation as a restored draft. No synthetic keyboard events, clipboard, send or DOM writes.
 export function acceptNativeDraft(runtime, root, text) {
@@ -126,6 +143,18 @@ export function acceptNativeDraft(runtime, root, text) {
 }
 
 export function patchComposerClient(client) {
+  // Mirror only the conversation's plain-text projection. The official store
+  // still owns the live draft and clears it on a committed send.
+  client = replaceOnce(client,
+    'bindDraftMirror: (write) => inputHub.shell(sessionId).bindMirror(write),',
+    `bindDraftMirror: (write) => inputHub.shell(sessionId).bindMirror((text) => {
+      write(text);
+      try {
+        // Avoid copying a large paste across WebKit. Swift checks the exact UTF-8 size.
+        globalThis.webkit?.messageHandlers?.workbenchDraft?.postMessage(
+          text.length > 65536 ? {session: sessionId, tooLarge: true} : {session: sessionId, text});
+      } catch { /* The optional handler can disappear as the user disables backup. */ }
+    }),`, 'workbench draft mirror');
   const anchor = 'const unregister = Eu(O$1(this.editor), this.editor.registerCommand(Mn$1,';
   return replaceOnce(client, anchor,
     'const unregister = Eu(O$1(this.editor), this.editor.registerRootListener((root, prev) => {\n'
@@ -173,6 +202,23 @@ export function patchFrontend(entry) {
 export function patchClient(client) {
   return replaceOnce(client, 'const source = await localizeSourceMap(await response.text(), url, this.fetch);',
     'const source = await response.blob();', 'bundle source map');
+}
+
+// The Worker's Buffer shim converts megabytes of script in JavaScript. Keep the
+// registry's resource order, debug directives and on-demand plugin routes intact.
+export function patchClientModules(client) {
+  // Buffer retains a leading BOM and replaces malformed sequences differently
+  // from TextDecoder. Let the original decoder handle invalid plugin bytes.
+  const prepare = 'function prepareSource(resource) {\n\t';
+  client = replaceOnce(client, prepare + 'let source = resource.bundle.toString("utf8");',
+    prepare + 'let source;\n\ttry {\n'
+    + '\t\tsource = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(resource.bundle);\n'
+    + '\t} catch {\n\t\tsource = resource.bundle.toString("utf8");\n\t}', 'client modules prepareSource');
+  const combo = 'function comboScript(input, sourceMapUrl) {\n\t';
+  const script = 'sourceMapUrl === void 0 ? input : `${input}//# sourceMappingURL=${sourceMapUrl}\\n`';
+  return replaceOnce(client, combo + 'return Buffer.from(' + script + ');',
+    combo + 'const bytes = new TextEncoder().encode(' + script + ');\n'
+    + '\treturn Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);', 'client modules comboScript');
 }
 
 // The official frontend page; the connector runs first so the transport exists before the entry boots.
@@ -267,12 +313,30 @@ function generate(harness, workerDependencies, scratch, out) {
   if (dumped.status !== 0) throw new Error('official config dump failed');
   const config = dumped.stdout;
 
-  // The official packer derives sourceURL labels relative to resolveFrom. Put the untouched
-  // packages and every patched copy below the same logical root, independent of staging paths.
-  symlinkSync(join(harness, 'node_modules'), join(scratch, 'node_modules'));
+  // The packer derives sourceURL labels relative to resolveFrom. Stage edited
+  // packages at their original paths and link only their unmodified siblings.
+  const modules = join(scratch, 'node_modules');
+  const clients = [
+    ['dsh-client-modules', 'index.js', patchClientModules],
+    ['dsh-client-ui-workspace', 'client.js', patchWorkspaceClient],
+  ];
+  for (const [folder, except] of [['', ['@deepseek-ai']], ['@deepseek-ai', clients.map(([name]) => name)]]) {
+    const installed = join(harness, 'node_modules', folder);
+    const staged = join(modules, folder);
+    mkdirSync(staged);
+    for (const name of readdirSync(installed)) {
+      if (!except.includes(name)) symlinkSync(join(installed, name), join(staged, name));
+    }
+  }
+  for (const [name, script, patch] of clients) {
+    const copy = join(modules, '@deepseek-ai', name);
+    cpSync(join(harness, 'node_modules/@deepseek-ai', name), copy, {recursive: true, dereference: true});
+    const entry = join(copy, 'lib', script);
+    writeFileSync(entry, patch(readFileSync(entry, 'utf8')));
+  }
   const workspaces = new Map();
-  for (const name of readdirSync(join(scratch, 'node_modules/@deepseek-ai'))) {
-    const directory = join(scratch, 'node_modules/@deepseek-ai', name);
+  for (const name of readdirSync(join(modules, '@deepseek-ai'))) {
+    const directory = join(modules, '@deepseek-ai', name);
     workspaces.set(JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')).name, directory);
   }
   // The Worker lowering cannot evaluate Zod's cyclic ESM tree; select its published CJS flavor.
@@ -367,11 +431,7 @@ function generate(harness, workerDependencies, scratch, out) {
     configSha256: sha256(config), harnessLockSha256: sha256(readFileSync(join(harness, 'package-lock.json'))),
     contract: packed.contract, packages: packed.packages.size,
     // Every change to the official code, listed (distribution-components.md section 3).
-    adaptations: ['relative-module-debugger-names', 'lazy-syntax-highlighting', 'release-script-blobs', 'native-composer-draft',
-      'fixed-zod-CJS-export-selection', 'WebKit-intrinsic-constructor-comparison', 'WebKit-disposal-symbols',
-      'worker-hook-restore', 'worker-hook-install', 'worker-hook-fs-promises-route', 'fs-promises-copyFile', 'native-web-fetch',
-      'candidate-frames-filter', 'vfs-image-lazy-xterm-entries', 'index-importmap-and-connector', 'candidate-bridge', 'model-key-hint',
-      'session-recovery', 'profile-package-json-kept', 'native-pnpm-for-plugins', 'execa-over-worker-spawn', 'events-once', 'home-module-resolution', 'plugin-metadata-resolver', 'plugin-module-lowering', 'plugin-install-anchor', 'plugin-builtin-check', 'terminal-key-row-input'],
+    adaptations: JSON.parse(readFileSync(join(source, 'web-adaptations.json'), 'utf8')),
     unresolvedExternalRequests: packed.unresolvedExternalRequests,
     files: Object.fromEntries(files(out).map(path => [path, sha256(readFileSync(join(out, path)))])),
   };

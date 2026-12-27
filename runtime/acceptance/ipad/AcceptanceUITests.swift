@@ -330,6 +330,7 @@ final class AcceptanceUITests: XCTestCase {
         let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
         XCTAssertTrue(key.waitForExistence(timeout: 5))
         XCTAssertTrue(key.isHittable)
+        XCTAssertGreaterThan(keyboard.frame.height, 90)
         XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
         let field = page.textFields["搜索会话名称"].firstMatch
         XCTAssertTrue(field.isHittable)
@@ -339,11 +340,25 @@ final class AcceptanceUITests: XCTestCase {
         XCTAssertGreaterThan(session.frame.minY, field.frame.maxY)
         XCTAssertLessThanOrEqual(session.frame.maxY, keyboard.frame.minY)
 
+        // Taller windows also show a brand button above New Session with the same label.
+        let buttons = page.buttons.matching(NSPredicate(format: "label == '新建会话'"))
+        let create = try XCTUnwrap(buttons.allElementsBoundByAccessibilityElement.max { $0.frame.midY < $1.frame.midY })
+        let collapse = page.buttons["收起侧边栏"].firstMatch
+        let plugins = page.buttons["插件"].firstMatch
+        let settings = page.otherElements["设置"].firstMatch
+        for control in [create, collapse, plugins, settings] {
+            XCTAssertTrue(control.isHittable, control.label)
+            XCTAssertTrue(page.frame.contains(control.frame), control.label)
+        }
+        XCTAssertFalse(create.frame.intersects(collapse.frame))
+        XCTAssertLessThanOrEqual(max(create.frame.maxY, collapse.frame.maxY), plugins.frame.minY)
+        XCTAssertLessThanOrEqual(session.frame.maxY, settings.frame.minY)
+
         hideDockedKeyboard(keyboard)
         XCTAssertTrue(key.waitForNonExistence(timeout: 5))
         checkWorkbenchTools(app, page: page)
         XCTAssertTrue(session.isHittable)
-        XCTAssertTrue(page.otherElements["设置"].firstMatch.isHittable)
+        XCTAssertTrue(settings.isHittable)
     }
 
     /// A pinch in a landscape simulator can type Backspace before undocking.

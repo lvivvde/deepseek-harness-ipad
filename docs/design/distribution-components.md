@@ -2,9 +2,19 @@
 
 ## Beta 3 后的开发分支
 
-工作台收据新增 `workbench-draft-mirror`，共 29 项适配。`runtime/app/prepare.mjs` 在官方会话编辑器已有的纯文本回调中，向已启用恢复功能的 iPad 宿主提供文本和会话标识。官方保存逻辑继续运行。没有增加上游包，公开 Beta 3 仍为 28 项。
+下文区分本地开发版与已发布的 IPA。公开 Beta 3 的工作台仍为 28 项适配。开发版的[有序清单](../../runtime/app/web-adaptations.json)共 31 项，增加的 3 项都作用于已有上游包的构建副本。
 
-按[当前构建参数](../../runtime/README.md#构建-linux)，只读系统盘为 448 MiB。只有 `/opt/node/include/` 中权限与内容相同的 `.h` 文件共用硬链接。保留 2,808 条头文件路径，改变了 inode 和链接数。系统盘保持每 16 KiB 一个 inode 的密度，用户盘种子沿用原参数。没有删减 Linux 软件包、证书、语言环境或上游声明。文件对照和启动结果见[分项评估](../validation/beta3-review.md)。
+| 适配 | 上游包 | 开发版行为 |
+| --- | --- | --- |
+| `workbench-draft-mirror` | `@deepseek-ai/dsh-client-ui-conversation` | 在官方编辑器的纯文本回调中，把文本和会话标识交给已启用草稿恢复的 iPad 宿主。保留官方保存逻辑。 |
+| `native-client-script-utf8` | `@deepseek-ai/dsh-client-modules` | 用 `TextDecoder` 和 `TextEncoder` 处理批量脚本，保留开头的 BOM、脚本顺序及调试路径。无效 UTF-8 沿用原来的 Buffer 解码。 |
+| `workspace-startup-selection` | `@deepseek-ai/dsh-client-ui-workspace` | 优先保留工作台已保存的选择。没有选择时优先从有会话的项目中选取，避免刚在后台登记的空项目抢占启动位置。 |
+
+维护时同时更新[打包脚本](../../runtime/app/prepare.mjs)、适配清单与对应测试。`make web` 将清单写入 `web-receipt.json` 的 `adaptations`。构建、审计和重签都核对清单内容与顺序，另核对网页文件集合及 SHA-256。复核公开包要使用对应发布标签的工具。
+
+按[当前构建参数](../../runtime/README.md#构建-linux)，只读系统盘为 448 MiB。只有 `/opt/node/include/` 中权限与内容相同的 `.h` 文件共用硬链接。保留 2,808 条头文件路径，改变了 inode 和链接数。系统盘保持每 16 KiB 一个 inode 的密度，用户盘种子沿用原参数。没有删减 Linux 软件包、证书、语言环境或上游声明。最初的精简对照见[分项评估](../validation/beta3-review.md)。
+
+随后修正只读服务对 Node 和 pnpm 的访问。构建脚本为归档中未单列的父目录显式设置 `0755`，保留归档已有的权限。分别在 `umask 022` 和 `077` 下重建后，核对的是路径、内容和权限。ext4 的 UUID、时间戳和物理布局可能不同，核查每份成品时仍要使用该次构建的收据。
 
 ## 1.1.0 Beta 3（2026-12-26）
 
@@ -20,7 +30,7 @@ Linux 增加同一 Debian 快照的 `libc-bin`，为交互终端提供 C.UTF-8 �
 
 ## 1.1.0 Beta 1（2026-12-13）
 
-[发布文件](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1)包含未签名 IPA、项目源码、四份上游源码 tar、逐文件来源与摘要、重建说明、声明全文和 SHA-256。可按[安装和重建指南](../../runtime/release/README.md)自行修改、替换库和重新签名。下文旧表作为历史记录保留。
+[发布文件](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.1)包含未签名 IPA、项目源码、四份上游源码 tar、逐文件来源与摘要、重建说明、声明全文和 SHA-256。可按[Beta 1 安装和重建指南](https://github.com/lvivvde/deepseek-harness-ipad/blob/v1.1.0-beta.1/runtime/release/README.md)自行修改、替换库和重新签名。下文旧表作为历史记录保留。
 
 | 层 | 本版实际分发内容 | 核查 |
 | --- | --- | --- |

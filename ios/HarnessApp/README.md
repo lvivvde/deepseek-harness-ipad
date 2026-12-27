@@ -2,16 +2,16 @@
 
 Swift 包 `DeepSeekHarness` 和 App 外壳。架构见 [ADR 0003](../../docs/adr/0003-native-worker-with-project-linux.md)：官方 Harness 的实验 Web Worker 在 WKWebView 里运行，Swift 是项目文件、只读 Git 和模型请求的唯一权威，Linux 是项目级插件。
 
-[下载 1.1.0 Beta 3 未签名 IPA](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.3)。已有未签名 IPA 时，可直接用[本地自签步骤](../../runtime/release/README.md#签名和安装)生成自己设备的安装包。
+[下载 1.1.0 Beta 3 未签名 IPA](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.3)。安装公开包时，使用同一发布页里的项目源码和校验和，按[本地自签步骤](../../runtime/release/README.md#签名和安装)操作。开发版的工作台清单已更新，重签旧包请保留原版工具。
 
 ## 结构
 
 | 位置 | 内容 |
 | --- | --- |
-| `App/Sources` | 原生草稿、文件浏览与编辑、命令面板、启动测量、开源许可、WKWebView 宿主（`WebHost`）、回环资源服务（`AssetServer`）、终端辅助键排（`TerminalKeyRow`） |
+| `App/Sources` | 原生草稿、文件浏览与编辑、工作区备份、网络检查、命令面板、启动测量、开源许可、WKWebView 宿主（`WebHost`）、回环资源服务（`AssetServer`）、终端辅助键排（`TerminalKeyRow`） |
 | `Sources/Core`（`HarnessCore`） | 原生权威 `AppHost`、项目登记、VM 接口（iPad 上是进程内 `EmbeddedMachine`，macOS 上是 Homebrew QEMU 子进程 `QemuMachine`）、插件存储 `PackageStore`、内置验收探针 |
 | `Sources/Host`（`HarnessHost`） | 项目网关、Linux 启动与就绪证明、Linux 执行与写租约结算 |
-| `Sources/Workspace`（`NativeWorkspace`） | 原生工作区的耐久存储 |
+| `Sources/Workspace`（`NativeWorkspace`） | 原生工作区的耐久存储、版本核对与单项目归档（`WorkspaceArchive`） |
 | `Sources/LinuxPlugin` | 私有接口检测、插件阶段和能力声明 |
 | `Sources/ModelGateway` | 模型请求的增量流式网关 |
 | `Sources/NativeTools` | 原生文件、搜索、图片工具和原生只读 Git 宿主 |
@@ -21,7 +21,7 @@ Swift 包 `DeepSeekHarness` 和 App 外壳。架构见 [ADR 0003](../../docs/adr
 
 ## 构建
 
-先按 [runtime/README.md](../../runtime/README.md) 准备输入，再在仓库根目录：
+从 Beta 3 切到开发版时，要重新生成 Linux 系统盘和 guest。按[运行时说明](../../runtime/README.md)准备两套 npm 依赖、Linux 输入和 iPad 执行器，再从仓库根目录构建工作台和 App。
 
 ```sh
 make web
@@ -30,46 +30,94 @@ make ipad    # iPad，未签名，输出 build/app/ipad/
 HARNESS_TEST_MODULES="$PWD/build/test-dependencies/harness/node_modules" make test
 ```
 
-macOS 版用本机的 `/opt/homebrew/bin/qemu-system-aarch64` 跑 Linux，不随包分发。1.1.0 的 iPad 未签名 IPA 约 186 MiB，包内文件展开约 633 MiB，其中只读系统盘 512 MiB。`make ipad` 仅编译 App。完整 IPA 需要另传 [打包选项](../../runtime/release/README.md)。
+macOS 版用本机的 `/opt/homebrew/bin/qemu-system-aarch64` 跑 Linux，不随包分发。公开 Beta 3 的 iPad 未签名 IPA 约 186 MiB，包内文件展开约 633 MiB，其中只读系统盘 512 MiB。开发版的[构建示例](../../runtime/README.md#构建-linux)使用 448 MiB 系统盘。`make ipad` 仅编译 App。制作[开发版未签名 IPA](../../runtime/README.md#开发版未签名-ipa)还要生成离线声明、打包并核对内容。
 
 ## 签名并安装到 iPad
 
-以下步骤用于从源码签名，假定已准备网页、guest 和 `build/executor`。安装公开包请用[现成 IPA 重签流程](../../runtime/release/README.md#签名和安装)。签名参数写入私有文件 `build/my-signing.json`。
+以下步骤从源码构建，假定已准备工作台、`build/guest` 和[自建执行器](../../runtime/README.md#自建-ipad-执行器)。命令从仓库根目录运行。安装公开包请用[现成 IPA 重签流程](../../runtime/release/README.md#签名和安装)。签名参数写入私有文件 `build/my-signing.json`。
 
 ```json
 {"DEVELOPMENT_TEAM": "你的团队 ID", "PRODUCT_BUNDLE_IDENTIFIER": "com.example.harness"}
 ```
 
-- `DEVELOPMENT_TEAM` 必填；`CODE_SIGN_STYLE`、`PROVISIONING_PROFILE_SPECIFIER` 可选。
-- `PRODUCT_BUNDLE_IDENTIFIER` 可选，默认 `org.lvivvde.harness.candidate`。同一个 bundle ID 只能属于一个开发者账号，所以自己构建时换成自己的。
+- `DEVELOPMENT_TEAM` 必填。`CODE_SIGN_STYLE`、`PROVISIONING_PROFILE_SPECIFIER` 可选。
+- 构建脚本允许省略 `PRODUCT_BUNDLE_IDENTIFIER`，默认值为 `org.lvivvde.harness.candidate`。下方的安装步骤会核对显式填写的标识。并排安装时请填写自己的新标识，确认目标 iPad 尚未使用该标识。
 - 其他键一律拒绝。
 
+下面使用自建执行器的默认产物位置。如果已将执行器准备在 `build/executor`，把 `--executor` 的值改为该目录。每次使用新目录，成功后才记录这次的输出位置。
+
+若要验证开源许可入口，请先按[开发版打包说明](../../runtime/README.md#开发版未签名-ipa)执行到生成离线声明，在下面 `--signing-file` 前加 `--notices build/dev-notices`。从源码直接签名时，未传入声明目录便不会显示这个入口。
+
 ```sh
-python3 runtime/app/build.py --sdk iphoneos --signing-file build/my-signing.json --output build/app/ipad-signed
-xcrun devicectl device install app --device "你的设备标识" build/app/ipad-signed/derived/Build/Products/Release-iphoneos/DeepSeekHarness.app
+harness_signed_dir=
+harness_run=$(mktemp -d build/ipad-signed.XXXXXXXX) &&
+  python3 runtime/app/build.py --sdk iphoneos --executor build/ios-executor/executor \
+    --signing-file build/my-signing.json --output "$harness_run/out" &&
+  harness_signed_dir="$harness_run/out"
 ```
 
-签名的 iPad 构建还会写出 `build/app/ipad-signed/DeepSeekHarness.ipa`，只给自己装（比如用 Xcode 的 Devices 窗口拖进去），不要公开发布。
+命令失败时停止。成功后请在同一终端按[核对签名输出并安装](../../runtime/release/README.md#核对签名输出并安装)检查本次的 `build-safe.json`、应用标识和设备。签名版 `DeepSeekHarness.ipa` 也在本次输出目录内，仅供个人设备使用，切勿上传。
 
-若遇到 "No Accounts"，先用 Xcode 打开生成的 `build/app/ipad-signed/project/DeepSeekHarness.xcodeproj`，选上团队运行一次，生成描述文件，之后命令行就能复用。构建收据在输出目录的 `build-safe.json`。
+若遇到 `No Accounts`，先登录 Xcode 的 Accounts，确认该团队可用，再重新运行上面的构建命令。命令会为生成工程传入网页、启动文件、系统盘和执行器路径。直接打开生成工程不会自动获得这些参数。
 
 ## 使用
 
-**开发分支的草稿恢复**（公开 Beta 3 尚未包含）。输入后稍停，App 默认会在本机保存最近 5 个会话的未发送文字。收起键盘，点底部「找回」或时钟图标，检查预览后选择「恢复到原生草稿」。原生草稿已有内容时须先处理。核对目标会话后可再放入工作台，发送仍由你决定。
+下面介绍当前开发版。公开 Beta 3 已支持原生草稿、单文件导入导出和命令面板。工作台草稿副本、整工作区备份、分项网络检查和新的启动流程仍在开发分支。
 
-每条最多 64 KiB，超过上限保留前一次完整副本。附件和未确认的输入法候选词请另行保留。清空工作台输入框会移除对应副本。可单独删除一条，也可在「运行状态」关闭「在本机保留工作台草稿」并删除全部工作台副本。原生草稿、上次放入的副本和聊天记录分别管理。请在模型设置中输入密钥，避免将凭据写进聊天草稿。
+### 启动和工作区
 
-原生草稿读取失败时，App 暂停编辑和恢复。点「重试读取」可重新读取原稿。工作台草稿副本无法读取时，可在「运行状态」里重试。只有确认不再需要这些副本时才选择关闭并清除。
+1. iPad 先显示原生输入框。开始编辑或已有草稿时，工作台就绪后仍保留原生页面。可在「运行状态」选择每次启动都停留在草稿页。
+2. 首次使用会建立启用 Linux 的「默认工作区」。以后优先打开「运行状态 → Linux → 下次启动」所选的项目。未指定时，按名称优先打开启用 Linux 的项目。其他工作区随后依次恢复，进入「工作区文件」或「运行状态」会提早开始恢复。
+3. 工作台沿用已保存的会话选择。没有保存的选择时优先找有会话的工作区，全部为空时才用启动项目。单击左侧会话标题打开历史，点工作区名称收起或展开。点行尾的按钮可打开菜单、归档或置顶，不必长按。创建项目可点文件夹图标，在顶部项目菜单选「新建工作区」。
+4. 首选项目打不开时，仍可使用其他能打开的项目。原选择在「下次启动」中标记为「未打开」，可改选其他已启用 Linux 的项目或按名称排序。在「工作区文件」的项目菜单或「运行状态 → 工作区恢复」点「重试打开」。登记信息损坏时原目录会保留。可先重启核对，或从备份恢复为独立项目。
 
-- 启动先显示 iPad 原生输入框。正在编辑或存在本地草稿时保持原生页面。可在「运行状态」选择启动时始终停留在草稿页。放入会话时只写入空白且可编辑的官方输入框，用户确认后自行发送。本地保留最近一次已放入的文本，可点「本地草稿」恢复或删除。
-- 方框铅笔、文件夹、终端、运行状态四个按钮对应 ⌘⇧E、⌘O、⌘⇧K、⌘⇧I。可在当前项目或其他工作区操作普通 UTF-8 文件（最大 512 KiB）。可经「文件」导入或导出副本。保存按版本核对，外部已更改时可另存。
-- 原生「运行命令」指明实际绑定工作区，支持最长 120 秒的单条命令和取消。在「运行状态 → Linux → 下次启动」选择另一个工作区后，当前命令不会被重定向。下次完整重启时生效。
-- 打开工作台后是官方 Harness 界面，左侧栏有新会话、插件和工作区列表，下方输入框选模型和工作区内修改；终端、文件面板和插件管理也都在里面。
-- 第一次启动自动建好“默认工作区”（启用 Linux 插件）。在工作区选择器里点“新建文件夹”再打开，就是一个新项目。
-- API Key 在官方的首次提示或“设置 → 模型”里输入。Key 只交给 Swift、只留在内存，App 重启后重新输入。
-- 开发分支把工具放在工作台下方的独立栏，窄窗口可只显示图标。公开 Beta 3 的工具悬浮在右下角。底部停靠的全键盘展开时工具收起，终端辅助键有单独一行。只剩拼音快捷栏时可点「拼」再选「显示键盘」。详见[键盘与中文输入复测](../../docs/validation/issue23-keyboard.md)。
-- 从 Beta 2 起，用原生网络接口读取公开网页，用工作区里的 Linux 克隆和拉取项目。网页请求和 Git 均不携带模型 Key。遇到网页工具报错或 Git 连接中断，可查阅[联网复测与排查](../../docs/validation/ipad-network.md)，其中列出了 Beta 1 与 Beta 2 的差异。
-- 右下角的运行状态按钮（macOS 也可以用菜单“运行状态…”，⌘⇧I）打开运行状态：会话保存、Linux 状态、开发服务器预览和每个项目的能力声明。需要处理时按钮变成橙色警示。
-- 数据在 App 自己的 Application Support 下；`HARNESS_CANDIDATE_ROOT` 启动环境变量可以把数据根指到别处（只用于验证）。
+**运行命令前请核对面板顶部的工作区。** Linux 每次启动只能绑定一个项目。切换文件、打开别的会话或恢复备份都不会把正在运行的命令转到新项目。修改「下次启动」后要完全退出并重开 App。原生面板每次在绑定项目根目录运行一条命令，最长 120 秒，可中途停止。交互式操作请用工作台终端。
 
-已验证和未验证的项目见 [开发交接](../../docs/agents/handoff.md)。
+### 键盘和草稿
+
+- 原生草稿、文件、运行命令和运行状态分别用 ⌘⇧E、⌘O、⌘⇧K、⌘⇧I 打开。原生草稿里点「放入会话」或按 ⌘↩，只会填入空白且可编辑的工作台输入框。核对会话和内容后手动发送。「本地草稿」保留最近一次已放入的文本，可恢复或删除。**命令面板里的 ⌘↩ 会直接运行命令。**
+- 开发版把工具放在工作台下方的独立栏，停靠全键盘展开时收起工具。Beta 3 的工具悬浮在右下角。浮动键盘挡住文字时可拖动手柄移开。横屏展开键盘后，可用高度较小时，「新会话」和侧栏开关会排在同一行。短消息的时间和复制按钮移到气泡左边，长对话仍可上下滚动。更多操作见「运行状态 → 键盘与快捷键」。
+- **只剩快捷栏时**，请先核对正在输入的字。点「拼」或键盘图标，再选「显示键盘」。如果第一次点击只确认了拼音候选字，先检查文字，再点一次图标。若文字上方出现编辑菜单，先收起菜单。快捷栏和键盘都看不到时，重新点输入框。
+- 开发版默认保留最近 5 个会话的未发送文字。输入后稍停再收起键盘。有可找回的副本时，才会出现「找回」或时钟图标。点开查看预览，确认原生草稿为空后选「恢复到原生草稿」。成功恢复后，这条副本从列表移除。清空原生草稿前请先核对内容。每条最多 64 KiB，超长时保留前一次完整副本。附件和未确认的输入法候选词请另存。
+- 清空工作台输入框会移除该会话的副本。可以单独删除一条，也可在「运行状态」关闭「在本机保留工作台草稿」并清除全部副本。读取原生草稿失败时先点「重试读取」。工作台副本读取失败时可在「运行状态」重试。请在模型设置里输入密钥，避免把凭据留在草稿中。
+
+### 工作区备份
+
+**仅开发版 iPad 提供整项目备份。** 普通文本仍可在「工作区文件」里单独编辑、导入和导出。原生编辑器支持最大 512 KiB 的 UTF-8 文本，保存时检查版本。外部已有修改时可另存。单文件导入会先预览，再新建副本。
+
+1. 等项目写入结束，点文件夹图标，选好项目，进入「工作区备份 → 备份当前工作区」。本机副本可以离线创建。若提示尚未确认写入是否结束，请先查看「运行状态」。备份不会自动解除写入锁。
+2. 在「本机备份」中点「导出」，再点 **存储到「文件」**，选择可信的 App 外位置。删除 App 会丢失本机副本。删除某份本机备份不会删除原项目或已导出的文件。
+3. 点本机副本旁的「恢复」，或选 **从「文件」恢复备份**。即使原项目打不开，也可从「工作区文件」进入备份页。只选来源可信的文件，预留足够空间。为新工作区取一个未使用的名称，最多 64 个 UTF-8 字节，不能以点开头或包含斜杠、控制字符。
+4. 点「恢复为新工作区」，完成后核对文件和 Git 状态。恢复不会覆盖原项目或重放命令。若提示已创建却无法确认写入或打开，请保留原件，重启后先核对结果，避免重复导入。
+
+有工作区登记信息读不出或同名冲突时，App 保留原目录，暂停打开有问题的工作区。此时新建或恢复的项目会在名称末尾加上短标识，较长的名称会缩短，以免旧会话连到新项目。
+
+备份列表里有文件或目录打不开时，仍可使用其他能读取的副本。整个列表读取失败时，可点「重新读取本机备份」或从「文件」选取已导出的备份。列表只检查文件类型和可读性，恢复时才会核对归档内容。
+
+如果原生修改与已有文件冲突，或写入中断后找回了完整草稿，回到项目根目录，清空搜索，再点 **工作区草稿**。按文件路径和标识选中副本，可预览不超过 64 KiB 的 UTF-8 文本，或将不超过 16 MiB 的原始内容导出到「文件」。二进制文件也可导出。查看和导出都会保留原文件及草稿。等待写入或已写入的草稿不在这个列表里。请将副本保存到可信位置。
+
+重新打开项目时，若草稿记录还在但对应文件已丢失，「运行状态」会单独提示缺失数量。这些记录不会列为可取回的草稿。遇到此提示请保留原目录及已有备份，核对之前导出的副本。只要草稿内容不完整，整项目备份就会停止。
+
+**`.dshbackup` 未加密。** 备份含项目文件、隐藏配置、Git 历史、未提交改动、文件草稿和 Linux 插件开关。冲突草稿仍与正式文件分开。已写入的草稿不在「工作区草稿」列表里，也会随备份导出。即使当前文件已删去敏感内容，Git 历史或草稿副本里仍可能保留原文。请像保管 `.env` 和私有代码一样保管备份。
+
+会话记录、原生和工作台输入框文字、模型密钥设置、内部日志和 Linux 运行状态不随备份迁移。
+
+同一备份最多 100,000 个条目，每条路径最多 128 段，单份文件草稿最多 16 MiB。绝对链接、越出项目的链接、FIFO、套接字、缺失或损坏的文件草稿都可能使整次备份失败。普通二进制文件不受文本编辑器的 512 KiB 限制。其他限制见[工作区耐久层](../../docs/design/workspace-durability.md#整项目备份与恢复)。
+
+### 网络检查
+
+打开「运行状态 → 网络检查」。进入页面不会自动请求 GitHub。三个通道分别判断。
+
+| 通道 | 检查什么 |
+| --- | --- |
+| 模型对话 | 只显示本次运行是否配置了密钥。要在工作台首次提示或「设置 → 模型」中填写。重启后需重填。此项不验证密钥有效性、余额或模型服务。 |
+| 网页读取 | 点「检查 GitHub 网页连接」，通过原生网页通道读取 `api.github.com` 上本仓库的公开主干。可取消。按可用数据列出 DNS、HTTPS 连接、连接后等待首字节及总耗时。系统提供的 TLS 握手耗时已包含在连接时间内。 |
+| Git 拉取 | 确认 Linux 就绪且绑定正确。在仓库目录手动执行只读命令 `git ls-remote origin HEAD` 检查远端。网页检查成功不能证明 Linux 能访问仓库。 |
+
+网页检查不发送模型密钥或项目内容。若出现 `WEB_BLOCKED_URL`，请检查 DNS 解析或换可信网络后重试。另见[联网复测与排查](../../docs/validation/ipad-network.md)。
+
+### 预览和本机数据
+
+在「运行状态」查看会话保存、Linux、预览和项目能力。macOS 可用「运行状态…」菜单。服务启动后，在「预览」点「查找开发服务器」并选择端口。关闭预览后服务继续运行。Beta 3 的系统盘权限可能让只读服务无法运行 Node，即使终端能执行相同命令。开发版修复需要[重建 Linux 输入](../../runtime/README.md#构建-linux)。
+
+项目、会话、草稿及本机备份位于 App 的 Application Support 目录。验证时可用 `HARNESS_CANDIDATE_ROOT` 指向独立数据根。不要把测试根指向个人项目。更新时保留原 App 和签名身份，换机或改 Bundle ID 前先把重要内容导出。验证范围见[开发交接](../../docs/agents/handoff.md)。

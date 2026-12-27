@@ -1,6 +1,6 @@
 # 运行时随 IPA 整体交付，系统盘与用户盘分离
 
-> **1.1.0 的适用范围**　运行时随 IPA 交付，系统盘只读。按 [ADR 0003](0003-native-worker-with-project-linux.md) 和[单一 App 方案](../design/single-app-plan.md)，项目文件位于原生工作区，会话单独保存，Linux 通过 9P 访问项目。旧用户盘、迁移工具和救援模式仅属历史方案。Beta 3 未签名 IPA 约 186 MiB，解包约 633 MiB，见[发布核验](../validation/issue23-keyboard.md#beta-3-发行包核对)。
+> **1.1.0 的适用范围**　运行时随 IPA 交付，系统盘只读。按 [ADR 0003](0003-native-worker-with-project-linux.md) 和[单一 App 方案](../design/single-app-plan.md)，项目文件位于原生工作区，会话单独保存，Linux 通过 9P 访问项目。旧用户盘、迁移工具和救援模式仅属历史方案。Beta 4 未签名 IPA 约 177 MiB，解包约 569 MiB，见[发布核验](../validation/parallel-optimization.md#beta-4-发行包核对)。
 
 ## 最初的决定
 

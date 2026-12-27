@@ -2,7 +2,7 @@
 
 ## 环境检查
 
-在 Git 工作区根目录运行以下命令。已有 IPA 时，请按来源选择[本地开发包](../runtime/release/README.md#本地开发包)或[公开 Beta 3](../runtime/release/README.md#校验安装文件)的校验和签名步骤。
+在 Git 工作区根目录运行以下命令。已有 IPA 时，请按来源选择[本地开发包](../runtime/release/README.md#本地开发包)或[公开 Beta 4](../runtime/release/README.md#校验安装文件)的校验和签名步骤。
 
 ```sh
 make doctor
@@ -26,7 +26,7 @@ Xcode 装在别处时调整路径。这个设置只影响当前终端；也可�
 
 ## 选择构建目标
 
-按[运行时准备说明](../runtime/README.md#准备网页和测试依赖)安装两套锁定的 npm 依赖并运行 `make web`。开发版的工作台和 Linux 系统盘均已变化。从旧版本切换时，按[重建顺序](../runtime/README.md#从-beta-3-切到开发版)重新生成工作台、系统盘、guest 和 App。复核或重签公开包请用对应发布标签的源码与工具。
+按[运行时准备说明](../runtime/README.md#准备网页和测试依赖)安装两套锁定的 npm 依赖并运行 `make web`。Beta 4 的工作台和 Linux 系统盘均已变化。从旧版本切换时，按[重建顺序](../runtime/README.md#从-beta-3-切到-beta-4)重新生成工作台、系统盘、guest 和 App。复核或重签公开包请用对应发布标签的源码与工具。
 
 | 目标 | 需要准备 | 运行 |
 | --- | --- | --- |

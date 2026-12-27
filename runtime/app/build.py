@@ -36,7 +36,7 @@ WEB_ADAPTATIONS = json.loads((SOURCE / 'web-adaptations.json').read_text())
 BUNDLE_ID = 'org.lvivvde.harness.candidate'
 NAME = 'DeepSeekHarness'  # not the package module's name
 VERSION = '1.1.0'
-BUILD_NUMBER = '4'
+BUILD_NUMBER = '5'
 PRODUCTS = ('HarnessCore', 'ModelGateway')
 
 

@@ -1,28 +1,28 @@
 # DeepSeek Harness 1.1.0 的安装、重建与分发
 
-**请按版本配对。** 公开 Beta 3 和本地开发版同为 1.1.0 (4)，文件名也相同。[工作台适配](../../docs/design/distribution-components.md)和校验规则已经变化。选择一个来源，在新目录中只放同一批次的文件。
+**安装 Beta 4 请先[校验安装文件](#校验安装文件)。** 同一发布页的 IPA、项目源码和校验和要一起使用。在新目录中下载这三项即可，四份依赖源码归档仅在重建时需要。
 
 ## 本地开发包
 
-本轮[开发版验证](../../docs/validation/parallel-optimization.md#构建与分发核对)使用本地未签名 IPA。本次交付的应用源码为 `8235e8d`，配套项目归档还含验收用例和后续说明。早期中间包 `79c0307` 未包含后续侧栏和短消息布局修复。文件名相同，请按核对记录中的 SHA-256 区分。三个文件应来自同一次本地导出。
+如果使用本地构建的 IPA，请使用同一批次导出的项目和校验和。公开版本和本地包的文件名可能相同，文件内容和摘要可能不同。
 
-**解包成功不能证明版本配对正确。** 两版的 `sign.py` 相同，工作台清单检查在它调用的 `runtime/app/build.py`。开发版工具会拒绝 Beta 3 的工作台清单。旧工具在提供开发包自身的正确摘要时仍能解开开发包。请保留完整源码目录，使用同一批次的工具和 IPA。离线声明的发行链接仍指向 Beta 3。
+以下是本地三件套的文件名。若校验清单中还列有其他文件，请按下方[校验安装文件](#校验安装文件)的步骤只核对项目包和 IPA。
 
 - `DeepSeekHarness-1.1.0-unsigned.ipa`
 - `DeepSeekHarness-1.1.0-project.tar.gz`
 - `SHA256SUMS`
 
-在这个目录运行 `shasum -a 256 -c SHA256SUMS`。确认项目包和 IPA 均为 `OK` 后，直接按[签名和安装](#签名和安装)使用解包得到的工具。并排测试请使用单独的 Bundle ID，保留已有应用。自行制作新 IPA 请看[开发版打包步骤](../README.md#开发版未签名-ipa)。
+仅有这两条摘要时，在这个目录运行 `shasum -a 256 -c SHA256SUMS`。确认项目包和 IPA 均为 `OK` 后，直接按[签名和安装](#签名和安装)使用解包得到的工具。并排测试请使用单独的 Bundle ID，保留已有应用。自行制作新 IPA 请看[开发版打包步骤](../README.md#开发版未签名-ipa)。
 
-## 公开的 Beta 3
+## 公开的 Beta 4
 
-使用 [v1.1.0-beta.3 的源码和资产](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.3)。校验通过后，公开版命令从该标签的仓库根目录运行。此社区版本面向 arm64 iPad，部署目标为 iPadOS 16.0。发布的是未签名开发包。签名和开发账户的要求见 [Apple 开发设备安装文档](https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices)。
+使用 [v1.1.0-beta.4 的源码和资产](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.4)。校验通过后，公开版命令从该标签的仓库根目录运行。此社区版本面向 arm64 iPad，部署目标为 iPadOS 16.0。发布的是未签名开发包。签名和开发账户的要求见 [Apple 开发设备安装文档](https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices)。
 
-本版构建号为 `4`。Beta 1、Beta 2 和 Beta 3 的下载文件同名，安装时请在新目录中使用同一发布页提供的安装包、源码和校验和。自签脚本会核对构建号。
+本版为 1.1.0 (5)。Beta 1 至 Beta 4 的下载文件同名。自签工具会核对构建号和工作台清单，请勿混用其他版本的工具、IPA 或校验和。
 
 ## 校验安装文件
 
-从[同一发布页](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.3)下载 `DeepSeekHarness-1.1.0-unsigned.ipa`、`DeepSeekHarness-1.1.0-project.tar.gz` 和 `SHA256SUMS`。核对下载来源、标签和发布页的摘要。在存放这三个文件的新目录里执行以下命令。它只读取这两个指定文件的摘要，不要求下载其余归档。
+从[同一发布页](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.4)下载 `DeepSeekHarness-1.1.0-unsigned.ipa`、`DeepSeekHarness-1.1.0-project.tar.gz` 和 `SHA256SUMS`。核对下载来源、标签和发布页的摘要。在存放这三个文件的新目录里执行以下命令。它只读取这两个指定文件的摘要，不要求下载其余归档。
 
 ```sh
 (
@@ -131,13 +131,13 @@ PY
 
 ## 重建未签名包
 
-**先在 Mac 上准备 Beta 3 的输入。** 按[该标签的运行时文档](https://github.com/lvivvde/deepseek-harness-ipad/blob/v1.1.0-beta.3/runtime/README.md)中「准备网页和测试依赖」的步骤准备两个 npm 目录并运行 `make web`。默认构建需要联网获取两个锁文件固定的 npm 输入和 140 项 guest 原始输入。用以下命令核对解开的源码归档。没有本地归档时，在命令末尾加 `--fetch` 从 HTTPS 上游填充缺失文件。校验失败时先停止。
+**先在 Mac 上准备 Beta 4 的输入。** 按[该标签的运行时文档](https://github.com/lvivvde/deepseek-harness-ipad/blob/v1.1.0-beta.4/runtime/README.md)中「准备网页和测试依赖」的步骤准备两个 npm 目录并运行 `make web`。默认构建需要联网获取两个锁文件固定的 npm 输入和 140 项 guest 原始输入。用以下命令核对解开的源码归档。没有本地归档时，在命令末尾加 `--fetch` 从 HTTPS 上游填充缺失文件。校验失败时先停止。
 
 ```sh
 python3 runtime/release/dependencies.py build/sources --web build/app/Web
 ```
 
-**再构建 Linux 系统盘。** 将核对过的 `build/sources/cache/pnpm.tgz` 复制到 Linux 上同一标签项目的相同相对路径。按上述文档中「构建 Linux」的步骤准备 `build/inputs` 并生成 `build/guest`。将这两个目录带回 Mac 项目。系统盘以只读方式启动。
+**再构建 Linux 系统盘。** 将核对过的 `build/sources/cache/pnpm.tgz` 复制到 Linux 上同一标签项目的相同相对路径。按上述文档中「构建 Linux」的步骤准备 `build/inputs`，用 `--system-mib 448` 生成 448 MiB 只读系统盘，再生成 `build/guest`。将这两个目录带回 Mac 项目。系统盘以只读方式启动。
 
 **最后在 Mac 上编译执行器、生成开源声明。** 执行器需要新建输出目录。生成声明时使用上一步带回的原始输入。
 

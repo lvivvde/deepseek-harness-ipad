@@ -2,6 +2,10 @@
 
 > 对应[发布前的组件与许可审查](https://github.com/lvivvde/deepseek-harness-ipad/issues/14)。本页区分 1.1.0 的分发工程核查和 r28 的历史审查意见。
 
+## 1.1.0 Beta 4 分发工程复核（2026-12-27）
+
+[Beta 4](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.4)沿用 Beta 3 的上游依赖版本。四份依赖源码归档及 `sources.json` 与 Beta 3 逐字节相同。工作台增加三项适配，只读系统盘调整了部分父目录权限和 Node 头文件存放方式，相关改动随项目源码提供。已复核 908 项归档输入、732 条离线声明和未签名 IPA 中的 4 个二进制文件。详见[分发组件](distribution-components.md#beta-4-分发变化)和[核验范围](../validation/parallel-optimization.md#beta-4-发行包核对)。本次仅核对分发工程，未取得新的独立法律意见。
+
 ## 1.1.0 Beta 3 分发工程复核（2026-12-26）
 
 [本版](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.3)新增 Debian 的 `libc-bin`。它与现有 `libc6` 使用同一版本的 glibc 源码，四份上游源码归档与 Beta 2 相同。来源清单已更新，136 个 Debian 二进制包对应 92 个源码包。离线声明共 732 条。键盘、终端、缺失密钥提示与构建脚本的改动随项目源码提供。见[分发组件](distribution-components.md)和[核验范围](../validation/issue23-keyboard.md#beta-3-发行包核对)。本次为工程核对，未取得独立法律意见。

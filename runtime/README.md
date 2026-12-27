@@ -1,10 +1,10 @@
 # 运行时与构建输入
 
-1.1.0 在 App 进程内运行无 JIT 的 arm64 QEMU。Linux 负责项目命令、Git 写操作和开发服务器。官方 Harness 运行在 WKWebView 里，启动、草稿和文件操作独立于 Linux。已有未签名 IPA 时，请按来源选择[本地开发包](release/README.md#本地开发包)或[公开 Beta 3](release/README.md#校验安装文件)的步骤。
+1.1.0 在 App 进程内运行无 JIT 的 arm64 QEMU。Linux 负责项目命令、Git 写操作和开发服务器。官方 Harness 运行在 WKWebView 里，启动、草稿和文件操作独立于 Linux。已有未签名 IPA 时，请按来源选择[本地开发包](release/README.md#本地开发包)或[公开 Beta 4](release/README.md#校验安装文件)的步骤。
 
-## 从 Beta 3 切到开发版
+## 从 Beta 3 切到 Beta 4
 
-公开 Beta 3 仍使用该发布页的源码、签名工具和校验和。以下步骤假定在独立、干净的开发版检出中操作，Mac 和 Linux 使用同一提交。`make web`、`make app` 和 `make ipad` 会分别替换 `build/app/Web`、`build/app/app` 和 `build/app/ipad` 中已有的生成物及收据。复用旧目录前请先另存需要保留的产物。
+已有 Beta 3 时，请保留原版的源码、签名工具和校验和。重建 Beta 4 请准备干净的 `v1.1.0-beta.4` 源码目录，Mac 和 Linux 使用同一提交。`make web`、`make app` 和 `make ipad` 会分别替换 `build/app/Web`、`build/app/app` 和 `build/app/ipad` 中已有的生成物及收据。复用旧目录前请先另存需要保留的产物。
 
 1. 在 Mac 上按下节准备依赖，重新运行 `make web`。
 2. 在 Linux 上运行下方的三个构建脚本，生成输入、只读系统盘和 `build/guest`。把新 guest 连同 `inputs.json` 一起带回 Mac。
@@ -23,17 +23,17 @@ make web
 
 `app/prepare.mjs` 使用独立的临时 home 运行官方 CLI 的配置导出。它生成 `build/app/Web`，保留官方前端、Worker、插件通道及原生 Git 脚本。`web-receipt.json` 列出改写和文件 SHA-256。修改过或掺有其他文件的旧输出目录会被拒绝。另选目录可运行 `node runtime/app/prepare.mjs --out build/another/Web`，后续构建和核对脚本也要传 `--web build/another/Web`。`make app`、`make ipad` 和 `make test` 仍使用默认路径。
 
-开发版的[工作台清单](app/web-adaptations.json)有 31 项。生成器写入收据，`app/build.py` 按顺序逐项比对，再检查文件集合与摘要。出现 `WEB_ADAPTATIONS_REFUSED` 时先核对源码版本与网页根目录。构建开发版请重新生成整套工作台。给公开 IPA 重签请改用对应发布页的工具。手改收据会让记录与实际脚本不符。新增适配及依赖来源见[组件清单](../docs/design/distribution-components.md#beta-3-后的开发分支)。
+Beta 4 的[工作台清单](app/web-adaptations.json)有 31 项。生成器写入收据，`app/build.py` 按顺序逐项比对，再检查文件集合与摘要。出现 `WEB_ADAPTATIONS_REFUSED` 时先核对源码版本与网页根目录。从旧版升级请重新生成整套工作台。给公开 IPA 重签请改用对应发布页的工具。手改收据会让记录与实际脚本不符。新增适配及依赖来源见[组件清单](../docs/design/distribution-components.md#beta-4-分发变化)。
 
 ## 构建 Linux
 
-`inputs.lock.json` 锁定 Debian 快照 `20261003T000000Z` 的 136 个软件包、Alpine 内核、modloop 和 Node 24.21.0。工作台已包含 Harness，系统盘只单独补入锁定的 pnpm 包，移除了旧的 `/opt/harness`。公开 Beta 3 的只读系统盘为 512 MiB。开发分支让内容与权限相同的 Node 头文件共享磁盘空间，保留全部路径。下方命令明确指定 448 MiB，不改变旧构建命令的默认容量。
+`inputs.lock.json` 锁定 Debian 快照 `20261003T000000Z` 的 136 个软件包、Alpine 内核、modloop 和 Node 24.21.0。工作台已包含 Harness，系统盘只单独补入锁定的 pnpm 包，移除了旧的 `/opt/harness`。公开 Beta 3 的只读系统盘为 512 MiB。Beta 4 让内容与权限相同的 Node 头文件共享磁盘空间，保留全部路径。下方命令明确指定 448 MiB，不改变旧构建命令的默认容量。
 
-Beta 3 只读系统盘中的部分父目录权限过窄，终端能运行 Node 时，只读预览服务仍可能报 `node: not found` 或权限不足。开发版的 `build-runtime.py` 为归档未显式列出的父目录设置 `0755`，包括 Node 和 pnpm 所需的路径。保留原有显式权限。新盘在 `umask 022` 和 `077` 下构建时，路径、内容和权限一致。磁盘元数据可能不同，每份镜像按自己的收据核对。已有项目目录的权限不会因此改变。
+Beta 3 只读系统盘中的部分父目录权限过窄，终端能运行 Node 时，只读预览服务仍可能报 `node: not found` 或权限不足。Beta 4 的 `build-runtime.py` 为归档未显式列出的父目录设置 `0755`，包括 Node 和 pnpm 所需的路径。保留原有显式权限。新盘在 `umask 022` 和 `077` 下构建时，路径、内容和权限一致。磁盘元数据可能不同，每份镜像按自己的收据核对。已有项目目录的权限不会因此改变。
 
 从 Beta 2 更新时需重新准备 Linux 输入、系统盘、启动文件和开源声明。新增的 `libc-bin` 与 `libc6` 版本一致，提供 `C.UTF-8` 字符数据。构建会检查 `/usr/lib/locale/C.utf8/LC_CTYPE`。在真机交互终端运行 `locale charmap` 应显示 `UTF-8`，再用拼音选字和退格验证行编辑。验收步骤见[键盘和中文输入法](../docs/validation/issue23-keyboard.md)。
 
-先准备 `build/sources/cache/pnpm.tgz`。可从校验通过的 Beta 3 归档 `DeepSeekHarness-1.1.0-sources-linux.tar` 中取出 `sources/cache/pnpm.tgz`。没有缓存或归档时，在 Mac 上完成 `make web` 后，从开发版仓库根目录运行以下命令。它会下载并校验整套依赖源码，后续打包时可复用。
+先准备 `build/sources/cache/pnpm.tgz`。可从校验通过的 Beta 4 归档 `DeepSeekHarness-1.1.0-sources-linux.tar` 中取出 `sources/cache/pnpm.tgz`。没有缓存或归档时，在 Mac 上完成 `make web` 后，从仓库根目录运行以下命令。它会下载并校验整套依赖源码，后续打包时可复用。
 
 ```sh
 python3 runtime/release/dependencies.py build/sources --web build/app/Web --fetch
@@ -95,7 +95,7 @@ python3 runtime/release/audit.py build/dev-ipa/DeepSeekHarness-1.1.0-unsigned.ip
   --web build/app/Web --inputs build/guest --notices build/dev-notices --linux-inputs build/inputs
 ```
 
-核对最后一条命令返回的 `unsigned` 为 `true`，且 `ipaSha256` 与 `build/dev-ipa/build-safe.json` 中的值相同。**本包仅供本机验证。** 文件名和构建号 4 与公开 Beta 3 相同，离线声明中的发布链接仍指向 Beta 3。重签本地包时使用本次检出的 `runtime/release/sign.py`，将本次核对的 `ipaSha256` 传给 `--sha256`。签名参数和个人包只留在本机。重建公开包请用 [公开版本重建说明](release/README.md#重建未签名包)。
+核对最后一条命令返回的 `unsigned` 为 `true`，且 `ipaSha256` 与 `build/dev-ipa/build-safe.json` 中的值相同。**本包仅供本机验证。** 本地构建的文件名和构建号 5 与公开 Beta 4 相同，生成物的摘要可能不同。重签本地包时使用本次检出的 `runtime/release/sign.py`，将本次核对的 `ipaSha256` 传给 `--sha256`。签名参数和个人包只留在本机。重建公开包请用 [公开版本重建说明](release/README.md#重建未签名包)。
 
 ## 验证
 

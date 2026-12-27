@@ -11,9 +11,15 @@
 
 ## 当前状态
 
+### 2026-12-27 · 1.1.0 Beta 4
+
+[Beta 4](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.4) 使用标签 `v1.1.0-beta.4`，构建号 5。合并范围为 `codex/workbench-recovery` 自 Beta 3 以来的启动、键盘、布局、网络、Linux、草稿和工作区改进，以及对应测试与分发材料。下载[同版 IPA、项目源码和校验和](../../runtime/release/README.md#校验安装文件)，重建时使用 448 MiB 系统盘和 31 项工作台适配。
+
+干净回归通过 399 项，默认跳过 2 项联网检查。已验证 Mac 和 iPad 构建、未签名包解包、143 个工作台和 Linux 文件、732 条声明及四份依赖归档。详见[发行包核对](../validation/parallel-optimization.md#beta-4-发行包核对)。本次发布未在真机安装构建号 5。原 App、草稿和独立测试版保留，后续优先在 iPad Pro 对照拼音转屏、外接键盘、辅助功能和第二种网络，另测已有数据升级。此前的独立测试版清理授权已用完，不覆盖安装。
+
 ### 2026-12-27 · 并行优化和独立真机验证
 
-本地分支 `codex/workbench-recovery` 的独立真机版为 `d73dea3`，未签名包使用 `8235e8d` 的应用源码。两版间的应用改动限于 `WebHost.swift` 和 `SessionRecovery.swift`，包括侧栏触控、横屏阅读、收键后位置和读回内存。[并行优化与真机对照](../validation/parallel-optimization.md)记录分项结果、复现、计时和分发核对。核查时 GitHub 没有开放的 PR 或 Issue。本轮未推送、合并或发布，公开 Beta 3 仍为 `ddb6557`。本地开发包同为 1.1.0 (4)，文件名也相同，请[使用同批文件和工具](../../runtime/release/README.md#本地开发包)。
+本地分支 `codex/workbench-recovery` 的独立真机版为 `d73dea3`，未签名包使用 `8235e8d` 的应用源码。两版间的应用改动限于 `WebHost.swift` 和 `SessionRecovery.swift`，包括侧栏触控、横屏阅读、收键后位置和读回内存。[并行优化与真机对照](../validation/parallel-optimization.md)记录分项结果、复现、计时和分发核对。核查时 GitHub 没有开放的 PR 或 Issue。当时尚未推送、合并或发布，公开 Beta 3 对应 `ddb6557`。本地开发包同为 1.1.0 (4)，文件名也相同，请[使用同批文件和工具](../../runtime/release/README.md#本地开发包)。
 
 - 保留原 App 和并排安装的「Harness 测试版」。用户禁止覆盖安装。原 App 有未发送文字，勿启动、结束或检查其工作区。最后一次仅清理独立测试版并全新安装的授权已用完，后续不要沿用。已核对 40 个临时工作区、清理专用样本并移除临时验收运行器。测试版正常重开，原 App 的标识、版本以及应用和数据目录的系统记录均未改变。设备、签名和原始记录仅在本机忽略的 `build/recovery-review-20261226/`。
 - 启动优先处理首选项目，其他工作区排队恢复，失败可重试。已保存的选择不会被刚登记的空项目覆盖。三个版本在 iPad 与 Mac 上共测 216 次启动。真机 `d73dea3` 四组重开时，原生输入框出现的中位数为 96 至 100 毫秒，工作台可编辑为 971.5 至 989 毫秒，较同版 Mac 少用 4.2% 至 9.7%。四个项目全部就绪约 5.06 秒，慢于 Mac 的 1.40 秒。此前版本 Linux 冷启动约 10 秒。
@@ -151,6 +157,7 @@
 
 全部在忽略的 `build/`，路径相对仓库根。原始证据不可贴聊天、提交或公开。
 
+- `build/beta4-20261227/` 为 Beta 4 构建、核验和发布目录。只有 `distribution/` 下的 10 份发布文件可用于该版本发布，签名输入、构建收据和原始日志留在本机。
 - `build/beta3-20261226/` 和 `build/beta2-20261226/` 分别留存 Beta 3 和 Beta 2 发布核查。仅 `distribution/` 内清单列出的 10 个文件用于 GitHub 发布。
 - `build/ipad-network-20261226/` 留存本次联网复测和工作区备份，`signed2/` 是最终装机包。重建工作台和 guest 前的输入在 `before/`。此目录仅限本机使用。
 - `build/device-acceptance/local-settings.json`：私有签名设置（权限 600）；多设备时用 `selected-device-private.json`。
@@ -169,5 +176,5 @@
 - 免费开发团队的 App 名额有限。用户已授权按需卸载本项目占位 App（Harness、LinuxPrototype、DeviceAcceptance runner）及后续项目 IPA，不再重复询问；不扩展为其他 App 或无关数据。
 - 设备标识、签名身份、凭据和原始日志只留 `build/`；Key 和 token 由用户在设备上输入，不从聊天取值、不替用户输入。不需要模型输出的测试用假 Key。
 - API 及 Token 消耗无需另问；外部 Git push 只用用户授权的测试远端。
-- 1.1.0 Beta 1 至 Beta 3 的公开范围为未签名 IPA 与对应源码、声明、安装和重建说明、校验和。个人签名包永不上传。以后改版重新核对实际分发内容与授权范围，保留历史执行器归档草稿。
+- 1.1.0 Beta 1 至 Beta 4 的公开范围为未签名 IPA 与对应源码、声明、安装和重建说明、校验和。个人签名包永不上传。以后改版重新核对实际分发内容与授权范围，保留历史执行器归档草稿。
 - 文档与代码改动走分支和 PR，不直接推 main；每个 PR 合并另获用户同意，用 merge commit。

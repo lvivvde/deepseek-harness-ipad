@@ -1,10 +1,12 @@
 # 分发组件清单
 
-## Beta 3 后的开发分支
+## Beta 4 分发变化
 
-下文区分本地开发版与已发布的 IPA。公开 Beta 3 的工作台仍为 28 项适配。开发版的[有序清单](../../runtime/app/web-adaptations.json)共 31 项，增加的 3 项都作用于已有上游包的构建副本。
+[Beta 4 发布文件](https://github.com/lvivvde/deepseek-harness-ipad/releases/tag/v1.1.0-beta.4)对应 1.1.0 (5)。已核对工作台的 318 个 VFS 包、732 条离线声明和 908 项上游源码输入。四份依赖源码归档和 `sources.json` 与 Beta 3 逐字节相同。项目源码、未签名 IPA、声明、重建说明和摘要随本版更新。详见[发行包核对](../validation/parallel-optimization.md#beta-4-发行包核对)。
 
-| 适配 | 上游包 | 开发版行为 |
+工作台的[有序清单](../../runtime/app/web-adaptations.json)从 Beta 3 的 28 项增至 31 项，增加的 3 项都作用于已有上游包的构建副本。
+
+| 适配 | 上游包 | Beta 4 行为 |
 | --- | --- | --- |
 | `workbench-draft-mirror` | `@deepseek-ai/dsh-client-ui-conversation` | 在官方编辑器的纯文本回调中，把文本和会话标识交给已启用草稿恢复的 iPad 宿主。保留官方保存逻辑。 |
 | `native-client-script-utf8` | `@deepseek-ai/dsh-client-modules` | 用 `TextDecoder` 和 `TextEncoder` 处理批量脚本，保留开头的 BOM、脚本顺序及调试路径。无效 UTF-8 沿用原来的 Buffer 解码。 |

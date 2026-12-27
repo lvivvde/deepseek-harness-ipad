@@ -1,6 +1,6 @@
 # iPad 安装包的独立 UI 验收
 
-将 [AcceptanceUITests.swift](AcceptanceUITests.swift) 加入本地独立的 iOS UI Test target，使用 Xcode 的 XCTest。目标为同一检出版本构建并已安装的开发版 App，测试工程不替换它。公开 Beta 3 不含工作区备份和网络检查等入口，复核旧包请用同一标签的测试。
+将 [AcceptanceUITests.swift](AcceptanceUITests.swift) 加入本地独立的 iOS UI Test target，使用 Xcode 的 XCTest。目标为同一检出版本构建并已安装的开发版 App，测试工程不替换它。Beta 3 及更早的包不含工作区备份和网络检查等入口，复核旧包请用同一标签的测试。
 
 **测试会结束并重开 App。** 先保存项目、会话和未发送的文字，确认 Linux 命令已停止。用中文界面，一次只对一个设备串行运行。测试不调用模型，也不配置 API Key。真机连接先按[只读检查](../../../docs/validation/ipad-device-automation.md#先只读连接)核对目标。
 

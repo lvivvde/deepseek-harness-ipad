@@ -122,7 +122,7 @@
 
 ### 整项目备份与恢复
 
-开发分支在原生文件界面提供[工作区备份](../../ios/HarnessApp/App/Sources/ProjectBackupPanel.swift)。[项目登记层](../../ios/HarnessApp/Sources/Core/ProjectBackup.swift)管理本机副本和恢复后的新项目，[归档层](../../ios/HarnessApp/Sources/Workspace/WorkspaceArchive.swift)只处理单个工作区。文件名以 `.dshbackup` 结尾，内容未加密。用户选择导出后，系统文件选择器会向目标位置写一份副本。
+Beta 4 在 iPad 原生文件界面提供[工作区备份](../../ios/HarnessApp/App/Sources/ProjectBackupPanel.swift)。[项目登记层](../../ios/HarnessApp/Sources/Core/ProjectBackup.swift)管理本机副本和恢复后的新项目，[归档层](../../ios/HarnessApp/Sources/Workspace/WorkspaceArchive.swift)只处理单个工作区。文件名以 `.dshbackup` 结尾，内容未加密。用户选择导出后，系统文件选择器会向目标位置写一份副本。
 
 - 网关串行执行备份。存在写租约、写者状态不明或文件草稿不完整时中止。保留隐藏文件、未提交内容、空目录、普通权限位、项目内可表示的相对链接和文件草稿。套接字、FIFO 等特殊节点或不支持的链接会让整次备份失败。挂载标记、旧日志、会话检查点、输入框草稿和 Linux 运行状态留在原处。项目中的 `.env` 和 Git 配置仍会随文件导出。
 - `DSHPRJ01` 后依次写入项目设置和条目。每段 JSON 前有 4 字节小端长度，普通文件的原始字节按 128 KiB 分块传输。零长度结束标记后存放前面全部字节的 SHA-256。摘要用于识别损坏，无法证明来源。最多 100,000 个条目，元数据合计不超过 32 MiB，单段上限 64 KiB，每份文件草稿最多 16 MiB。恢复前需给新工作区预留空间。

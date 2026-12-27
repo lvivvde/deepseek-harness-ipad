@@ -275,8 +275,6 @@ extension WebHost: UIScrollViewDelegate {
         guard docked != wasDocked else { return }
         keys.setKeyboardVisible(docked)
 
-        // Only the empty session is centered. Give its focused composer the
-        // available space above it, keeping the workbench's own bottom padding.
         guard trusted(view.url) else { return }
         view.evaluateJavaScript("""
         (() => {
@@ -285,14 +283,29 @@ extension WebHost: UIScrollViewDelegate {
           if (!\(docked)) return;
           const style = document.createElement('style');
           style.id = id;
+          const sidebarHeader = 'div:has(> [data-shell-overlay]):not([data-sidebar-collapsed]) > :first-child '
+                              + '[data-window-drag]:has(> button + button):has(+ button)';
           style.textContent = `
             /* Limit the scrollable text, leaving room for the header, controls
                and Send even when the keyboard and a warning share a short view. */
             [data-conversation-scroll] > [data-composer-seat]:focus-within {
               --dsh-composer-text-max-height: clamp(48px, 100dvh - 168px, 336px);
             }
+            /* Only the empty session is centered. Keep its own bottom padding. */
             [data-content-phase="hero"] > [data-conversation-scroll] > [data-composer-seat]:focus-within {
               margin-block-start: auto;
+            }
+            /* The brand duplicates New Session. Share its 38px row with the
+               sidebar toggle so a search result still fits above Settings. */
+            @media (max-height: 360px) {
+              ${sidebarHeader} > button:first-child { display: none; }
+              ${sidebarHeader} {
+                align-self: flex-end;
+                height: 38px;
+                margin-bottom: -38px;
+                padding: 0;
+              }
+              ${sidebarHeader} + button { margin-inline-end: 38px; margin-bottom: 4px; }
             }
           `;
           document.head.appendChild(style);

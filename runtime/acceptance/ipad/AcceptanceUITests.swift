@@ -305,6 +305,47 @@ final class AcceptanceUITests: XCTestCase {
         XCTAssertEqual(draft.value as? String, "editing")
     }
 
+    func testWorkbenchSessionSearchWithDockedKeyboard() throws {
+        let device = XCUIDevice.shared
+        let orientation = device.orientation
+        defer {
+            if (orientation.isPortrait || orientation.isLandscape) && orientation != device.orientation {
+                device.orientation = orientation
+            }
+        }
+        device.orientation = .landscapeLeft
+        let app = try isolated()
+        let page = workbench(app)
+        let search = page.buttons["搜索会话"].firstMatch
+        // The existing session is the text below search, distinct from the New Session button.
+        let session = page.staticTexts["新会话"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(session.waitForExistence(timeout: 5))
+        XCTAssertTrue(session.isHittable)
+        XCTAssertGreaterThan(session.frame.minY, search.frame.maxY)
+        let iconWidth = search.frame.width
+        search.tap()
+
+        let keyboard = app.keyboards.firstMatch
+        let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 5))
+        XCTAssertTrue(key.isHittable)
+        XCTAssertEqual(keyboard.frame.width, app.frame.width, accuracy: 1)
+        let field = page.textFields["搜索会话名称"].firstMatch
+        XCTAssertTrue(field.isHittable)
+        XCTAssertGreaterThan(field.frame.width, iconWidth)
+        XCTAssertTrue(session.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "The current session must remain reachable while searching with the keyboard open")
+        XCTAssertGreaterThan(session.frame.minY, field.frame.maxY)
+        XCTAssertLessThanOrEqual(session.frame.maxY, keyboard.frame.minY)
+
+        hideDockedKeyboard(keyboard)
+        XCTAssertTrue(key.waitForNonExistence(timeout: 5))
+        checkWorkbenchTools(app, page: page)
+        XCTAssertTrue(session.isHittable)
+        XCTAssertTrue(page.otherElements["设置"].firstMatch.isHittable)
+    }
+
     /// A pinch in a landscape simulator can type Backspace before undocking.
     /// Start the gesture in portrait and rotate with the keyboard floating.
     func testWorkbenchFloatingKeyboard() throws {

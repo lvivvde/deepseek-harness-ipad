@@ -309,6 +309,9 @@ extension WebHost: UIScrollViewDelegate {
           const sidebar = 'div:has(> [data-shell-overlay]):not([data-sidebar-collapsed]) > :first-child ';
           const sidebarHeader = sidebar + '[data-window-drag]:has(> button + button):has(+ button)';
           const searchHeader = sidebar + '[class$="_sectionHeader"]:has(input[class$="_searchInput"])';
+          const chat = '[data-content-phase="active"] > [data-conversation-scroll]';
+          const flow = '[data-chat-flow]:not([data-step-process-content])';
+          const user = `${chat} ${flow} > [data-chat-flow-kind="user"]`;
           style.textContent = `
             /* Limit the scrollable text, leaving room for the header, controls
                and Send even when the keyboard and a warning share a short view. */
@@ -319,9 +322,24 @@ extension WebHost: UIScrollViewDelegate {
             [data-content-phase="hero"] > [data-conversation-scroll] > [data-composer-seat]:focus-within {
               margin-block-start: auto;
             }
-            /* The brand duplicates New Session. Share its 38px row with the
-               sidebar toggle so a search result still fits above Settings. */
             @media (max-height: 360px) {
+              /* Keep a short turn visible between the tabs and sticky composer.
+                 Let the time and Copy wrap below wide messages. */
+              header[data-window-drag]:has([data-conversation-tabs]) { min-height: 0; padding-top: 2px; }
+              [data-conversation-tabs] { margin-top: 0; }
+              ${chat} div:has(> ${flow} > [data-chat-flow-kind="user"]) { padding-block: 2px; }
+              ${user} div:has(> [data-clock="start"]) {
+                flex-flow: row-reverse wrap;
+                align-items: center;
+              }
+              ${user} [class$="_bubble"] { padding-block: 4px; }
+              ${chat} ${flow} > :is([data-chat-flow-kind="turn-process"], [data-chat-flow-kind="turn-error"]) {
+                --dsh-chat-flow-gap: 4px !important;
+              }
+              ${chat} [data-composer-card] { gap: 4px; }
+
+              /* The brand duplicates New Session. Share its 38px row with the
+                 sidebar toggle so a search result still fits above Settings. */
               ${sidebarHeader} > button:first-child { display: none; }
               ${sidebarHeader} {
                 align-self: flex-end;

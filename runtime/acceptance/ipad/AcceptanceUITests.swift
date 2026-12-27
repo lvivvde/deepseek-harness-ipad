@@ -347,6 +347,37 @@ final class AcceptanceUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(main.count, 2, "Expected the history title and original message in the main pane")
     }
 
+    func testWorkbenchWorkspaceTogglesOnFirstTap() throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer {
+            if (original.isPortrait || original.isLandscape) && original != device.orientation {
+                device.orientation = original
+            }
+        }
+        device.orientation = .landscapeLeft
+        let app = try isolated()
+        let page = workbench(app)
+        let session = page.staticTexts["新会话"].firstMatch
+        XCTAssertTrue(session.wait(for: \.isHittable, toEqual: true, timeout: 5))
+
+        // The composer also names the active workspace. Only tap the sidebar title.
+        let divider = page.buttons["收起侧边栏"].firstMatch.frame.maxX
+        func tapWorkspace() throws {
+            let titles = page.staticTexts.matching(NSPredicate(format: "label == '默认工作区'"))
+            let sidebar = titles.allElementsBoundByAccessibilityElement.filter {
+                $0.isHittable && $0.frame.maxX < divider
+            }
+            XCTAssertEqual(sidebar.count, 1)
+            try XCTUnwrap(sidebar.first).tap()
+        }
+        try tapWorkspace()
+        XCTAssertTrue(session.waitForNonExistence(timeout: 5), "One tap should collapse the workspace")
+        try tapWorkspace()
+        XCTAssertTrue(session.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "One tap should reopen the workspace")
+    }
+
     func testWorkbenchSessionSearchWithDockedKeyboard() throws {
         let device = XCUIDevice.shared
         let orientation = device.orientation

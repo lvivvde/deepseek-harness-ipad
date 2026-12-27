@@ -70,6 +70,8 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
         config.userContentController.add(self, name: "terminalState")
         config.userContentController.addUserScript(WKUserScript(source: TerminalKeyRow.bridgeScript,
                                                                 injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        config.userContentController.addUserScript(WKUserScript(source: Self.sidebarStyle,
+                                                                injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         #endif
     }
 
@@ -258,6 +260,23 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageH
 
 #if os(iOS)
 extension WebHost: UIScrollViewDelegate {
+    // On touch, revealing controls on hover can consume the first tap in WebKit.
+    // Keep the row stable and let the workbench handle clicks, menus and renaming.
+    private static let sidebarStyle = """
+    (() => {
+      const style = document.createElement('style');
+      style.textContent = `
+        [role="treeitem"][data-row-key^="session:"][aria-selected] > [class$="_rowActions"] {
+          display: inline-flex;
+          margin-inline-start: 6px;
+        }
+        [role="treeitem"][data-row-key^="session:"][aria-selected] > [class$="_time"] { display: block; }
+        [role="treeitem"][data-row-key^="session:"][aria-selected] > [class$="_pinIndicator"] { display: inline-flex; }
+      `;
+      document.head.appendChild(style);
+    })()
+    """
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         keyboard.editorFocused = false
     }

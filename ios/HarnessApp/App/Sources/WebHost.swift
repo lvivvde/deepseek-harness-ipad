@@ -265,13 +265,14 @@ extension WebHost: UIScrollViewDelegate {
     private static let sidebarStyle = """
     (() => {
       const style = document.createElement('style');
+      const session = '[role="treeitem"][data-row-key^="session:"][aria-selected]';
+      const workspace = '[role="treeitem"][data-row-key^="workspace:"][aria-expanded]';
       style.textContent = `
-        [role="treeitem"][data-row-key^="session:"][aria-selected] > [class$="_rowActions"] {
-          display: inline-flex;
-          margin-inline-start: 6px;
-        }
-        [role="treeitem"][data-row-key^="session:"][aria-selected] > [class$="_time"] { display: block; }
-        [role="treeitem"][data-row-key^="session:"][aria-selected] > [class$="_pinIndicator"] { display: inline-flex; }
+        ${session} > [class$="_rowActions"] { display: inline-flex; margin-inline-start: 6px; }
+        ${session} > [class$="_time"] { display: block; }
+        ${session} > [class$="_pinIndicator"] { display: inline-flex; }
+        ${workspace} > [class$="_rowActions"], ${workspace} > [class*="_folder"] { display: inline-flex; }
+        ${workspace} > [class$="_chevron"] { display: none; }
       `;
       document.head.appendChild(style);
     })()
